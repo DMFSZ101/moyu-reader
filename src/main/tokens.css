@@ -1,0 +1,143 @@
+/* ============================================================
+   墨玉 · Design Tokens v3 — 暖宣 Warm Paper × 松玉 Pine Jade
+   原样拷自 prototype/moyu-reader-design-tokens.html 的 :root 与 [data-theme="dark"] 整块
+   ============================================================ */
+:root{
+  /* ── 调色板 · 暖宣 Neutral Warm ── */
+  --paper-0:#FFFFFF;
+  --paper-25:#FCFBF8;
+  --paper-50:#F8F6F1;
+  --paper-100:#F2EFE8;
+  --paper-200:#E8E4D9;
+  --paper-300:#D8D2C3;
+  --paper-400:#BDB6A4;
+  --paper-500:#9C9685;
+  --paper-600:#7A7566;
+  --paper-700:#5A564B;
+  --paper-800:#3A3730;
+  --paper-900:#1C1A15;
+
+  /* ── 调色板 · 松玉 Brand Jade ── */
+  --jade-50:#EEF8F4;
+  --jade-100:#D5F0E7;
+  --jade-200:#ADE2D3;
+  --jade-300:#7ECDB8;
+  --jade-400:#4CB39B;
+  --jade-500:#239780;
+  --jade-600:#0F7B68;
+  --jade-700:#0B6154;
+  --jade-800:#0C4E45;
+  --jade-900:#0B4039;
+
+  /* ── 功能色 ── */
+  --success-600:#1E7F55; --success-50:#E8F5EE;
+  --warn-600:#A86C0C;    --warn-50:#FBF1DF;
+  --danger-600:#C03A36;  --danger-50:#FBEBEA;
+  --info-600:#3168A8;    --info-50:#EBF1FA;
+  --accent-600:#C8552F;  --accent-500:#D9613B; --accent-50:#FCEEE8;
+
+  /* ── 语义 · 表面与文字 ── */
+  --bg-app:#F5F3ED;
+  --bg-sunken:#EDEAE1;
+  --bg-surface:#FFFFFF;
+  --bg-raised:#FFFFFF;
+  --bg-inset:#F7F5F0;
+  --bg-overlay:rgba(28,26,21,.42);
+
+  --text-1:#1C1A15;
+  --text-2:#4E4A40;
+  --text-3:#6E695C;
+  --text-4:#9B9586;
+  --text-on-brand:#FFFFFF;
+
+  --border-subtle:#EFECE3;
+  --border-default:#E3DFD3;
+  --border-strong:#CFC9B9;
+
+  /* ── 语义 · 品牌 ── */
+  --brand:var(--jade-600);
+  --brand-hover:var(--jade-700);
+  --brand-press:var(--jade-800);
+  --brand-soft:var(--jade-50);
+  --brand-soft-2:var(--jade-100);
+  --brand-line:var(--jade-200);
+  --brand-ink:var(--jade-700);
+
+  /* ── 字体 ── */
+  --font-sans:"Inter","Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
+  --font-serif:"Noto Serif SC","Source Han Serif SC","Songti SC","STSong","SimSun",Georgia,serif;
+  --font-mono:"JetBrains Mono","Cascadia Code","SFMono-Regular",Consolas,monospace;
+
+  /* ── 字号 / 行高 / 字距 ── */
+  --fs-2xs:11px; --fs-xs:12px; --fs-sm:13px; --fs-md:14px; --fs-base:15px;
+  --fs-lg:17px; --fs-xl:20px; --fs-2xl:24px; --fs-3xl:30px; --fs-4xl:38px;
+  --lh-tight:1.2; --lh-snug:1.45; --lh-normal:1.65; --lh-relaxed:1.9;
+  --ls-tight:-0.02em; --ls-wide:0.06em;
+
+  /* ── 间距（4 基准） ── */
+  --sp-1:4px; --sp-2:8px; --sp-3:12px; --sp-4:16px; --sp-5:20px; --sp-6:24px;
+  --sp-8:32px; --sp-10:40px; --sp-12:48px; --sp-16:64px;
+
+  /* ── 圆角 ── */
+  --r-xs:6px; --r-sm:8px; --r-md:12px; --r-lg:16px; --r-xl:20px; --r-2xl:26px; --r-full:999px;
+
+  /* ── 阴影（暖墨分层，不用纯黑） ── */
+  --shadow-1:0 1px 2px rgba(28,26,21,.05),0 1px 1px rgba(28,26,21,.02);
+  --shadow-2:0 1px 2px rgba(28,26,21,.03),0 8px 20px -8px rgba(28,26,21,.10);
+  --shadow-3:0 2px 4px rgba(28,26,21,.04),0 16px 36px -12px rgba(28,26,21,.14);
+  --shadow-4:0 4px 10px rgba(28,26,21,.05),0 28px 60px -20px rgba(28,26,21,.18);
+  --shadow-brand:0 4px 12px -4px rgba(15,123,104,.26);
+
+  /* ── 细边 / 高亮（克制使用） ── */
+  --hairline:rgba(28,26,21,.08);
+  --accent-soft:#FBF4EC;
+  --accent-line:rgba(200,85,47,.24);
+
+  /* ── 动效 ── */
+  --dur-1:120ms; --dur-2:180ms; --dur-3:260ms; --dur-4:400ms;
+  --ease-out:cubic-bezier(.22,.7,.2,1);
+  --ease-in-out:cubic-bezier(.4,0,.2,1);
+  --ease-spring:cubic-bezier(.34,1.4,.64,1);
+
+  /* ── 焦点 ── */
+  --ring:0 0 0 3px rgba(15,123,104,.22);
+
+  /* 展示页自用 */
+  --glow:rgba(15,123,104,.13);
+}
+
+/* ============ 暗色主题：重取墨底与更亮的玉，不是简单反相 ============ */
+[data-theme="dark"]{
+  --bg-app:#111110;
+  --bg-sunken:#0C0C0B;
+  --bg-surface:#1A1917;
+  --bg-raised:#23221F;
+  --bg-inset:#141312;
+  --bg-overlay:rgba(0,0,0,.6);
+
+  --text-1:#EDEAE1;
+  --text-2:#B7B2A4;
+  --text-3:#8A8577;
+  --text-4:#615E53;
+  --text-on-brand:#04231D;
+
+  --border-subtle:#22211E;
+  --border-default:#2E2D28;
+  --border-strong:#44423B;
+
+  --brand:#2FB39A;
+  --brand-hover:#3CC4AA;
+  --brand-press:#269C86;
+  --brand-soft:rgba(47,179,154,.14);
+  --brand-soft-2:rgba(47,179,154,.20);
+  --brand-line:rgba(47,179,154,.40);
+  --brand-ink:#5BD0B8;
+
+  --shadow-1:0 1px 2px rgba(0,0,0,.40);
+  --shadow-2:0 2px 4px rgba(0,0,0,.30),0 6px 16px -4px rgba(0,0,0,.45);
+  --shadow-3:0 4px 8px rgba(0,0,0,.30),0 16px 32px -8px rgba(0,0,0,.55);
+  --shadow-4:0 8px 16px rgba(0,0,0,.35),0 32px 64px -16px rgba(0,0,0,.70);
+  --shadow-brand:0 6px 16px -4px rgba(47,179,154,.28);
+  --ring:0 0 0 3px rgba(47,179,154,.30);
+  --glow:rgba(47,179,154,.12);
+}

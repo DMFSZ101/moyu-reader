@@ -1,0 +1,104 @@
+{
+  "main": "index.html",
+  "preload": "preload.js",
+  "logo": "logo.png",
+  "name": "moyuread",
+  "pluginName": "墨玉阅读",
+  "version": "1.0.0",
+  "description": "工位上的隐秘书房 · 墨玉阅读",
+  "author": "墨玉阅读",
+  "platform": ["win32", "darwin", "linux"],
+  "pluginSetting": { "single": true },
+  "features": [
+    {
+      "code": "secret-reader",
+      "explain": "墨玉阅读",
+      "cmds": [
+        "阅读",
+        "墨玉",
+        "read",
+        "moyuread",
+        {
+          "type": "files",
+          "label": "添加书籍",
+          "fileType": "file",
+          "match": "/^.{1,}.(txt|epub|mobi|TXT|EPUB|MOBI)/",
+          "minLength": 1,
+          "maxLength": 20
+        }
+      ]
+    },
+    {
+      "code": "close-reader",
+      "explain": "关闭墨玉阅读器",
+      "mainHide": true,
+      "cmds": ["close-fish-book"]
+    },
+    {
+      "code": "toggle-reader",
+      "explain": "隐藏/显示墨玉阅读器",
+      "mainHide": true,
+      "cmds": ["toggle-show-fish-book"]
+    },
+    {
+      "code": "toggle-auto",
+      "explain": "启动/停止自动翻页",
+      "mainHide": true,
+      "cmds": ["toggle-auto-page"]
+    },
+    {
+      "code": "change-page",
+      "explain": "阅读器快捷翻页",
+      "mainHide": true,
+      "cmds": ["secret-reader-prev-page", "secret-reader-next-page"]
+    },
+    {
+      "code": "change-chapter",
+      "explain": "阅读器快捷键切换章节",
+      "mainHide": true,
+      "cmds": ["secret-reader-prev-chapter", "secret-reader-next-chapter"]
+    },
+    {
+      "code": "toggle-move",
+      "explain": "切换阅读器窗口移动模式",
+      "mainHide": true,
+      "cmds": ["toggle-window-move"]
+    },
+    {
+      "code": "my-close",
+      "explain": "关闭墨玉阅读器",
+      "mainHide": true,
+      "cmds": ["myread-close"]
+    },
+    {
+      "code": "my-toggle",
+      "explain": "隐藏/显示墨玉阅读器",
+      "mainHide": true,
+      "cmds": ["myread-toggle"]
+    },
+    {
+      "code": "my-auto",
+      "explain": "启动/停止自动翻页",
+      "mainHide": true,
+      "cmds": ["myread-auto"]
+    },
+    {
+      "code": "my-page",
+      "explain": "阅读器快捷翻页",
+      "mainHide": true,
+      "cmds": ["myread-prev-page", "myread-next-page"]
+    },
+    {
+      "code": "my-chapter",
+      "explain": "阅读器快捷键切换章节",
+      "mainHide": true,
+      "cmds": ["myread-prev-chapter", "myread-next-chapter"]
+    },
+    {
+      "code": "my-move",
+      "explain": "切换阅读器窗口移动模式",
+      "mainHide": true,
+      "cmds": ["myread-toggle-move"]
+    }
+  ]
+}

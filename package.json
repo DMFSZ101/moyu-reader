@@ -1,0 +1,27 @@
+{
+  "name": "moyu-reader-v2",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "vitest run",
+    "smoke": "node scripts/smoke-file-protocol.mjs"
+  },
+  "dependencies": {
+    "vue": "^3.5.13",
+    "lucide-vue-next": "^0.468.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "@vue/compiler-sfc": "^3.5.13",
+    "adm-zip": "^0.5.16",
+    "cheerio": "1.0.0-rc.12",
+    "esbuild": "^0.24.2",
+    "iconv-lite": "^0.6.3",
+    "jschardet": "^3.1.4",
+    "js-mobi": "0.0.2",
+    "typescript": "^5.6.3",
+    "vitest": "^2.1.8"
+  }
+}

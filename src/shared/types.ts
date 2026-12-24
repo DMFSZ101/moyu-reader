@@ -1,0 +1,231 @@
+// 墨玉 · 共享类型（主窗口 / 阅读器 / preload 共用）
+// 数据字段与「原版阅读器 v5.4.3」保持兼容：迁移时把 <原版数据前缀>/* 文档复制为 moyuread/* 即可。
+
+import type { BookSource, SearchResultItem } from './source-types'
+import type { LegadoBookshelfResult } from '../../node/legado'
+
+export type { BookSource, SearchResultItem } from './source-types'
+
+export type BookFormat = 'txt' | 'epub' | 'mobi' | '在线' | '阅读'
+
+export interface Book {
+  id: string
+  updateTime?: string | number
+  type: BookFormat
+  name: string
+  path: string
+  cover?: string
+  kind?: string
+  progress: number
+  /** 本地书全文长度（字符数）。Task 6 本地导入器必须写入 text.length，书卡进度百分比依赖它 */
+  textLength?: number
+  chapterProgress?: number
+  chapterCount?: number
+  source?: BookSource
+  book_id?: string
+  localPath?: string
+  md5?: string
+  subType?: number
+  legadoApi?: string
+  author?: string
+  /** 最近一次打开/阅读的时间（ms）：书架「阅读历史」排序用 */
+  lastReadAt?: number
+  /**
+   * 在线书自动更新（「关注书籍更新 · 规则版」，不调 AI）状态：
+   * - lastCheckAt：上次检查目录的时间（ms）
+   * - justUpdatedAt：上次检测到 chapterCount 变化的时间（ms）
+   * - newChapters：未看的新增章数 — >0 才显示「更新 +N 章」徽标。检测到 chapterCount 变大时
+   *   按差值累加（多轮检查都没打开 → 累计）；打开书 / 翻章后清 0；章数变少（书源修目录）也清 0。
+   * - lastReadChapterCount：最近一次打开 / 翻章读到的章序号 + 1（即「读到第几章」）
+   * - followed：是否关注更新（默认 true；显式 false = 不参与徽标 /「有更新」筛选 / 启动提示）
+   */
+  onlineSync?: {
+    lastCheckAt?: number
+    justUpdatedAt?: number
+    newChapters?: number
+    lastReadChapterCount?: number
+    followed?: boolean
+  }
+  [key: string]: unknown
+}
+
+export interface ChapterItem {
+  name: string
+  url: string
+  index: number
+  isCur?: boolean
+  /** API 目录条目的 item_id（原版 menus[i].item_id：API 正文 next_url 的 ###item_id### 替换用） */
+  item_id?: string
+}
+
+export interface OnlineInfo {
+  menus?: ChapterItem[]
+  prevContent?: string | null
+  curContent?: string | null
+  nextContent?: string | null
+}
+
+/** 阅读器配置（与 v5.4.3 的 state.user 字段一致，便于直接复用迁移来的 reader/config） */
+export interface ReaderConfig {
+  id: number
+  name: string
+  bgColor: string
+  fontColor: string
+  opacity: number
+  fontSize: number
+  fontFamily: string
+  pageType: 1 | 2
+  numOfPage: number
+  winWidth: number
+  winHeight: number
+  x: number
+  y: number
+  autoPage: number
+  prev: string
+  prev1: string
+  prev2: string
+  next: string
+  next1: string
+  next2: string
+  prevChapter: string
+  nextChapter: string
+  isMove: boolean
+  intoDelay: number
+  mouseType: number
+  spacing: number
+  spacingY: number
+  wheelType: number
+  wheelDelay: number
+  keepFormat: boolean
+  hideType: number
+  smallIcon: string
+  showPercent: boolean
+  showReadAlert: boolean
+  cachePath: string
+  jfChange: number
+  holdKeepPage: boolean
+  simpleCover: boolean
+  listMode: boolean
+  customDrag: boolean
+  searchRecommend: boolean
+  chapterRegex: string
+  /** TTS 朗读语速（0.8–2.0，默认 1.0） */
+  ttsRate: number
+}
+
+export interface LegadoConfig {
+  open: boolean
+  showIcon: boolean
+  type: 1 | 2
+  accessToken: string
+  url: string
+}
+
+/** preload parseLocalBook 的返回 */
+export type LocalParseResult =
+  | { ok: true; format: 'txt'; text: string }
+  | { ok: true; format: 'epub'; text: string; chapters: { title: string; index: number }[]; cover?: number[] }
+  | { ok: true; format: 'mobi'; text: string; cover?: number[] }
+  | { ok: false; error: string }
+
+export const DEFAULT_READER_CONFIG: ReaderConfig = {
+  id: 1,
+  name: '默认配置',
+  bgColor: 'rgb(244,245,247, 0.3)',
+  fontColor: 'rgb(11,11,11,0.8)',
+  opacity: 0.3,
+  fontSize: 13,
+  fontFamily: 'default',
+  pageType: 1,
+  numOfPage: 100,
+  winWidth: 800,
+  winHeight: 46,
+  x: 300,
+  y: 300,
+  autoPage: 0,
+  prev: '',
+  prev1: '',
+  prev2: '',
+  next: '',
+  next1: '',
+  next2: '',
+  prevChapter: '',
+  nextChapter: '',
+  isMove: true,
+  intoDelay: 0,
+  mouseType: 0,
+  spacing: 0,
+  spacingY: 1.4,
+  wheelType: 1,
+  wheelDelay: 600,
+  keepFormat: false,
+  hideType: 0,
+  smallIcon: 'logo1.png',
+  showPercent: false,
+  showReadAlert: true,
+  cachePath: '',
+  jfChange: 0,
+  holdKeepPage: true,
+  simpleCover: false,
+  listMode: false,
+  customDrag: false,
+  searchRecommend: true,
+  chapterRegex: '',
+  ttsRate: 1.0,
+}
+
+export const DEFAULT_LEGADO_CONFIG: LegadoConfig = {
+  open: false,
+  showIcon: true,
+  type: 1,
+  accessToken: '',
+  url: '',
+}
+
+/** preload（window.api）暴露给渲染层的 API 契约 */
+export interface PreloadApi {
+  // ---- 本地文件 ----
+  fileExists(path: string): boolean
+  getFileMd5(path: string): Promise<string | null>
+  /** 解析本地书籍文件（txt / epub / mobi）→ 全文 + 可选章节/封面 */
+  parseLocalBook(path: string): Promise<LocalParseResult>
+  /** 从 utools.db 附件重建本地书全文（book.path = 'reader/<id>/content0,...'） */
+  readBookText(book: Pick<Book, 'type' | 'path'>): Promise<string | null>
+  /** 写文本文件（导出 TXT 用）；成功 true，失败 false */
+  writeFile(path: string, text: string): boolean
+  /** 写临时诊断日志到 os.tmpdir()/<name>（覆盖写，utf8）；成功 true，失败 false */
+  writeTempLog(name: string, text: string): boolean
+
+  // ---- 在线书源引擎 ----
+  searchOnline(keyword: string, sources: BookSource[]): Promise<SearchResultItem[]>
+  fetchOnlineInfo(book: Book, needMenu: boolean, opts?: { neighbors?: boolean }): Promise<OnlineInfo | null>
+  fetchOnlineChapter(
+    book: Book,
+    chapterIndex: number,
+    menus?: ChapterItem[],
+  ): Promise<{ title?: string; content?: string } | null>
+  fetchOnlineMenus(book: Book): Promise<ChapterItem[] | null>
+  getImageData(url: string): Promise<number[] | null>
+  getImageUrl(search: { url: string; source: BookSource }): Promise<string | null>
+  httpGet(url: string, timeout?: number): Promise<string>
+  clearMenuCache(): void
+  /** Legado JS 书源：只读用户本地目录的 .js 文件 → type:'legado-js' 书源列表 */
+  loadLegadoSources(options?: { dir?: string }): Promise<BookSource[]>
+
+  // ---- Legado (阅读) 服务 ----
+  legadoGetBookshelf(cfg: Pick<LegadoConfig, 'type' | 'accessToken' | 'url'>): Promise<any[] | null>
+  /** 同 legadoGetBookshelf，但保留失败原因：{ok:false,error} 里是服务端 errorMsg（如「请先登录」） */
+  legadoGetBookshelfResult(cfg: Pick<LegadoConfig, 'type' | 'accessToken' | 'url'>): Promise<LegadoBookshelfResult>
+  legadoGetChapterList(cfg: Pick<LegadoConfig, 'type' | 'accessToken' | 'url'>, bookUrl: string): Promise<any[] | null>
+  legadoGetContent(cfg: Pick<LegadoConfig, 'type' | 'accessToken' | 'url'>, bookUrl: string, index: number): Promise<string | null>
+  legadoSaveProgress(cfg: Pick<LegadoConfig, 'type' | 'accessToken' | 'url'>, book: Book, chapterTitle?: string): Promise<boolean>
+  legadoDeleteBook(cfg: Pick<LegadoConfig, 'type' | 'accessToken' | 'url'>, bookUrl: string): Promise<boolean>
+
+  // ---- 阅读器窗口 IPC ----
+  sendReaderMessage(win: any, msg: any): void
+  onReaderMessage(cb: (msg: any) => void): void
+  removeReaderSystemMenu(win: any): Promise<void>
+
+  // ---- 杂项 ----
+  splitTextToChunks(text: string, chunkSize?: number): string[]
+}

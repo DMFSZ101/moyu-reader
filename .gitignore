@@ -1,0 +1,12 @@
+node_modules/
+dist/
+*.log
+prototype/
+
+backups/
+_probe*
+
+
+shelf-list-*.csv
+shelf-list-*.json
+shelf-list-*.md

@@ -1,0 +1,113 @@
+@import './tokens.css';
+
+/* v11 主页重设计：白顶栏投影（顶栏 → 暖宣间隙 → 白工具面板的层次感） */
+:root { --shadow-head: 0 6px 20px -12px rgba(28,26,21,.18), 0 1px 0 rgba(255,255,255,.9) inset; }
+
+/* ============================================================
+   墨玉 v3 基础样式 · 暖宣 Warm Paper × 松玉 Pine Jade × 墨
+   所有颜色 / 字号 / 间距一律消费 tokens.css 的变量，不另造颜色。
+   ============================================================ */
+
+*,
+*::before,
+*::after { box-sizing: border-box; }
+
+html,
+body { margin: 0; padding: 0; }
+
+html, body, #root { height: 100%; overflow: hidden; }
+
+body {
+  background: var(--bg-app);
+  background-image: radial-gradient(rgba(122, 117, 102, .07) .6px, transparent .6px);
+  background-size: 18px 18px;
+  color: var(--text-1);
+  font-family: var(--font-sans);
+  font-size: var(--fs-md);
+  line-height: var(--lh-normal);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+button,
+input,
+select,
+textarea { font-family: inherit; font-size: inherit; color: inherit; }
+button { cursor: pointer; }
+button:disabled { cursor: not-allowed; opacity: .55; }
+
+::selection { background: var(--brand-soft-2); color: var(--text-1); }
+:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+:focus:not(:focus-visible) { outline: none; }
+
+/* 细滚动条：让列表 / 弹窗的边缘安静一点（覆盖 Chromium 默认的粗灰条） */
+* { scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border: 3px solid transparent;
+  border-radius: var(--r-full);
+  background-clip: content-box;
+}
+::-webkit-scrollbar-thumb:hover { background: var(--paper-400); border: 3px solid transparent; background-clip: content-box; }
+
+/* v3 规则：书名 / 标题用衬线体 */
+h1,
+h2,
+h3,
+h4 { font-family: var(--font-serif); font-weight: 700; letter-spacing: .01em; }
+
+/* v3 规则：数字统一 tabular-nums，不跳动 */
+.tabular-nums { font-variant-numeric: tabular-nums; }
+
+/* 只给读屏 / smoke 用的文字锚点（视觉上隐藏） */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ── 共享按钮（原型 v3 .btn） ── */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 38px;
+  padding: 0 15px;
+  border: 1px solid var(--border-default);
+  border-radius: 11px;
+  background: var(--bg-surface);
+  color: var(--text-1);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  white-space: nowrap;
+  user-select: none;
+  box-shadow: var(--shadow-1);
+  transition: background-color var(--dur-2) var(--ease-out), border-color var(--dur-2) var(--ease-out),
+    color var(--dur-2) var(--ease-out), box-shadow var(--dur-2) var(--ease-out), transform var(--dur-2) var(--ease-out);
+}
+.btn:hover { border-color: var(--border-strong); background: var(--paper-25); transform: translateY(-1px); box-shadow: var(--shadow-2); }
+.btn:active { transform: translateY(0); box-shadow: none; }
+.btn.primary { background: var(--brand); border-color: var(--brand); color: var(--text-on-brand); font-weight: 600; box-shadow: var(--shadow-brand); }
+.btn.primary:hover { background: var(--brand-hover); border-color: var(--brand-hover); color: var(--text-on-brand); }
+.btn.ghost { background: transparent; border-color: transparent; box-shadow: none; }
+.btn.ghost:hover { background: var(--bg-surface); border-color: var(--border-default); box-shadow: var(--shadow-1); }
+.btn.sm { height: 33px; padding: 0 12px; font-size: var(--fs-xs); border-radius: 10px; gap: 5px; }
+
+/* 系统开启「减少动态效果」时，收掉所有过渡/动画（a11y，也是克制） */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
