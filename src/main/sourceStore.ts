@@ -2,6 +2,7 @@
 // 存储键沿用原版：utools.dbStorage 'reader/source' = BookSource[]。
 import type { BookSource } from '../shared/source-types'
 import { isLegadoJsSource, legadoScriptToSource } from '../shared/legado-meta'
+import { approveSourceScripts, isSourceScriptAllowed, sourceNeedsScriptConsent } from '../shared/sourceScripts'
 import { plain } from './storage'
 
 /** 与原版一致：书源数组存在 dbStorage 的这个 key 下 */
@@ -40,6 +41,22 @@ export function getSources(): BookSource[] {
     return Array.isArray(raw) ? (raw as BookSource[]) : []
   } catch {
     return []
+  }
+}
+
+/** 可用于搜索/换源/更新/推荐的源：带可执行脚本的源必须已由用户确认过原文。 */
+export function getUsableSources(): BookSource[] {
+  return getSources().filter((s) => isSourceScriptAllowed(s))
+}
+
+/** 书源含可执行脚本但用户还没确认（导入时要先展示脚本原文并确认） */
+export class SourceScriptConsentRequiredError extends Error {
+  code = 'SOURCE_SCRIPT_CONFIRM_REQUIRED' as const
+  sources: BookSource[]
+  constructor(sources: BookSource[]) {
+    super('该批书源包含可执行脚本，必须先阅读脚本原文并确认后才可启用')
+    this.name = 'SourceScriptConsentRequiredError'
+    this.sources = sources
   }
 }
 
@@ -158,7 +175,10 @@ export interface ImportSourceResult {
  * - 返回 { added, updated }（原版 toast: 「检索到 N 个书源，X 个已添加，Y 个已更新」）。
  * 失败抛 Error（message 给 UI 显示）。
  */
-export async function importSourceFromTextOrUrl(text: string): Promise<ImportSourceResult> {
+export async function importSourceFromTextOrUrl(
+  text: string,
+  opts: { allowScripts?: boolean } = {},
+): Promise<ImportSourceResult> {
   let raw = String(text ?? '')
     .replace(/^\uFEFF/, '')
     .trim()
@@ -186,6 +206,8 @@ export async function importSourceFromTextOrUrl(text: string): Promise<ImportSou
     // 也接受 Legado JS 书源脚本文本（头部 // @name ... 元数据）→ type:'legado-js' 书源
     const legado = legadoScriptToSource(raw)
     if (legado) {
+      if (!opts.allowScripts) throw new SourceScriptConsentRequiredError([legado])
+      approveSourceScripts([legado])
       const merged = mergeSources(getSources(), [legado])
       saveSources(merged.sources)
       return { added: merged.added, updated: merged.updated }
@@ -202,6 +224,13 @@ export async function importSourceFromTextOrUrl(text: string): Promise<ImportSou
 
   const incoming = normalizeSources(parsed)
   if (incoming.length === 0) throw new Error('书源格式不正确：没有可用的书源（缺少必需字段）')
+
+  // 审核整改：书源可执行脚本（book_id_parse / book_menu_next_url / has_next / next_url / <js> / legado_js）
+  // 必须先展示原文、用户明确同意后才允许启用；未确认前抛错中止导入。
+  if (incoming.some((s) => sourceNeedsScriptConsent(s)) && !opts.allowScripts) {
+    throw new SourceScriptConsentRequiredError(incoming)
+  }
+  if (opts.allowScripts) approveSourceScripts(incoming)
 
   const merged = mergeSources(getSources(), incoming)
   saveSources(merged.sources)

@@ -2,8 +2,8 @@
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import Icon from '../Icon.vue'
 import type { BookSource } from '../../../shared/source-types'
-import { getSources, hostOfUrl, importSourceFromTextOrUrl, mergeSources, normalizeSources, saveSources } from '../../sourceStore'
-import { cloneBuiltinSources } from '../../builtinSources'
+import { collectSourceScripts, isSourceScriptConfirmed, sourceNeedsScriptConsent, approveSourceScripts } from '../../../shared/sourceScripts'
+import { getSources, hostOfUrl, importSourceFromTextOrUrl, mergeSources, saveSources } from '../../sourceStore'
 
 type TestStatus = 'idle' | 'testing' | 'ok' | 'fail' | 'unavailable'
 interface TestState {
@@ -24,6 +24,14 @@ const notice = ref('')
 const busy = ref(false)
 const testingAll = ref(false)
 const addInputEl = ref<HTMLTextAreaElement | null>(null)
+/** 审核整改：书源带可执行脚本时，先展示脚本原文 + 用户明确确认后才允许启用 */
+const scriptReview = ref<{ sources: BookSource[]; mode: 'import' | 'legado' | 'existing' } | null>(null)
+const scriptReviewGroups = computed(() =>
+  (scriptReview.value?.sources ?? []).map((s) => ({
+    source_name: s.source_name,
+    pieces: collectSourceScripts(s),
+  })),
+)
 
 /** httpGet 还没（window.api 还没有 httpGet）→ 测速显示未测，不崩 */
 const hasHttpGet = computed(
@@ -109,23 +117,49 @@ async function submitAdd(): Promise<void> {
     addOpen.value = false
     notice.value = `导入完成：新增 ${r.added} 个书源，更新 ${r.updated} 个书源`
   } catch (e: any) {
+    if (e?.code === 'SOURCE_SCRIPT_CONFIRM_REQUIRED' && Array.isArray(e.sources)) {
+      scriptReview.value = { sources: e.sources, mode: 'import' }
+      return
+    }
     addError.value = String(e?.message || e || '导入失败')
   } finally {
     busy.value = false
   }
 }
 
-/** 载入随包的内置书源快照（原版 book_source.txt 的 78 条）→ 并入当前书源 */
-function loadBuiltin(): void {
-  const incoming = normalizeSources(cloneBuiltinSources())
-  if (!incoming.length) {
-    notice.value = '内置书源快照没有可用书源'
-    return
+/** 用户已阅读脚本原文并点「同意」→ 真正启用这批源 */
+async function confirmScriptReview(): Promise<void> {
+  if (!scriptReview.value || busy.value) return
+  const rv = scriptReview.value
+  busy.value = true
+  try {
+    if (rv.mode === 'import') {
+      const r = await importSourceFromTextOrUrl(addText.value, { allowScripts: true })
+      reload()
+      addText.value = ''
+      addOpen.value = false
+      notice.value = `导入完成：新增 ${r.added} 个书源，更新 ${r.updated} 个书源`
+    } else if (rv.mode === 'legado') {
+      const merged = mergeSources(getSources(), rv.sources)
+      approveSourceScripts(rv.sources)
+      saveSources(merged.sources)
+      reload()
+      notice.value = `Legado JS 书源：新增 ${merged.added} 个，更新 ${merged.updated} 个`
+    } else {
+      approveSourceScripts(rv.sources)
+      reload()
+      notice.value = '已确认脚本，书源已启用'
+    }
+    scriptReview.value = null
+  } catch (e: any) {
+    addError.value = String(e?.message || e || '启用失败')
+  } finally {
+    busy.value = false
   }
-  const merged = mergeSources(getSources(), incoming)
-  saveSources(merged.sources)
-  reload()
-  notice.value = `已载入内置书源 ${incoming.length} 个（新增 ${merged.added}，更新 ${merged.updated}）`
+}
+
+function confirmSourceScript(s: BookSource): void {
+  scriptReview.value = { sources: [s], mode: 'existing' }
 }
 
 function isLegadoJs(s: BookSource): boolean {
@@ -134,12 +168,6 @@ function isLegadoJs(s: BookSource): boolean {
 
 /** 读用户目录（~/.moyu-reader/legado-js）的 .js 文件 → type:'legado-js' 书源（只读本地文件，不读 URL） */
 async function loadLegado(): Promise<void> {
-  const ok = window.confirm(
-    'Legado JS 书源是本地 .js 脚本，会在本机 Node 环境里执行代码。\n' +
-      'Worker 隔离可让超时被终止、内存受限，但 Node 的 vm / worker_threads 都不是安全边界。\n' +
-      '只加载你自己信任的本地 .js 文件（~/.moyu-reader/legado-js）。继续？',
-  )
-  if (!ok) return
   const api = (window as unknown as { api?: { loadLegadoSources?: (options?: { dir?: string }) => Promise<BookSource[]> } }).api
   if (typeof api?.loadLegadoSources !== 'function') {
     notice.value = '当前环境不支持 Legado JS 书源加载（window.api.loadLegadoSources 不可用）'
@@ -151,10 +179,8 @@ async function loadLegado(): Promise<void> {
       notice.value = '没有找到 Legado JS 书源：把 .js 文件放进用户目录 ~/.moyu-reader/legado-js 再试。'
       return
     }
-    const merged = mergeSources(getSources(), list)
-    saveSources(merged.sources)
-    reload()
-    notice.value = `Legado JS 书源：新增 ${merged.added} 个，更新 ${merged.updated} 个`
+    // 不直接启用：先把脚本原文展示给用户，确认后才写入书源列表
+    scriptReview.value = { sources: list, mode: 'legado' }
   } catch (e: any) {
     notice.value = '读取 Legado JS 书源失败：' + String(e?.message || e)
   }
@@ -235,7 +261,6 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
         <button class="btn" :class="{ primary: !addOpen }" type="button" @click="toggleAdd">
           <Icon name="i-plus" :size="15" aria-hidden="true" />添加书源
         </button>
-        <button class="btn" type="button" @click="loadBuiltin">载入内置书源</button>
         <button class="btn" type="button" @click="loadLegado">载入 Legado JS</button>
         <button class="btn" type="button" :disabled="testingAll || !sources.length" @click="testAll">
           <Icon name="i-zap" :size="15" aria-hidden="true" />{{ testingAll ? '测速中…' : '全部测速' }}
@@ -295,6 +320,24 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 
       <p v-if="notice" class="notice" role="status">{{ notice }}</p>
 
+      <div v-if="scriptReview" class="add-panel script-review" role="alertdialog" aria-label="书源脚本确认">
+        <h3 class="sr-title">此批书源包含可执行脚本，请先阅读原文</h3>
+        <p class="sr-warn">
+          下面的脚本会在本机执行，可能访问网络或读取你的数据。只有你信任其来源时才确认启用。
+        </p>
+        <div v-for="g in scriptReviewGroups" :key="g.source_name" class="sr-group">
+          <div class="sr-name">{{ g.source_name }}</div>
+          <div v-for="p in g.pieces" :key="p.field" class="sr-piece">
+            <code>{{ p.field }}</code>
+            <pre>{{ p.code }}</pre>
+          </div>
+        </div>
+        <div class="add-actions">
+          <button class="btn primary" type="button" :disabled="busy" @click="confirmScriptReview">我已阅读并同意，启用书源</button>
+          <button class="btn" type="button" @click="scriptReview = null">取消</button>
+        </div>
+      </div>
+
       <div class="body">
         <table class="source-table">
           <colgroup>
@@ -317,12 +360,19 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
                 <span class="name-text" :title="s.source_name">{{ s.source_name }}</span>
                 <span v-if="isLegadoJs(s)" class="type-tag type-tag-legado" title="Legado JS 书源：本地 .js 脚本">Legado JS</span>
                 <span v-else-if="s.source_type === '2'" class="type-tag" title="API 书源：通过接口直接返回结构化数据">API</span>
+                <span v-if="sourceNeedsScriptConsent(s) && !isSourceScriptConfirmed(s)" class="type-tag" title="该源含可执行脚本，阅读原文并确认后才可启用">脚本待确认</span>
               </td>
               <td class="cell-url"><span :title="urlTitle(s)">{{ urlLabel(s) }}</span></td>
               <td class="cell-status">
                 <span class="status" :class="'st-' + testState(s).status">{{ statusLabel(s) }}</span>
               </td>
               <td class="cell-ops">
+                <button
+                  v-if="sourceNeedsScriptConsent(s) && !isSourceScriptConfirmed(s)"
+                  class="mini-btn"
+                  type="button"
+                  @click="confirmSourceScript(s)"
+                >确认脚本</button>
                 <button
                   class="mini-btn"
                   type="button"
@@ -337,7 +387,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
             <tr v-if="!filteredSources.length">
               <td colspan="4" class="empty">
                 <template v-if="sources.length">没有找到匹配「{{ sourceQuery }}」的书源，换个关键词试试。</template>
-                <template v-else>还没有书源。点「添加书源」粘贴书源 JSON，或「载入内置书源」。</template>
+                <template v-else>还没有书源。点「添加书源」粘贴你有权使用的书源 JSON。</template>
               </td>
             </tr>
           </tbody>

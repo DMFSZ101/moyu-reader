@@ -1,6 +1,7 @@
 // 主窗口渲染层的 window.api 类型化封装
 // 真正实现在 node/preload.ts：window.api.searchOnline 桥到 node/source/search.searchOnline。
 import type { BookSource, SearchResultItem } from '../../shared/source-types'
+import { isSourceScriptAllowed } from '../../shared/sourceScripts'
 
 /** 在线搜书用到的 window.api 子集（完整契约见 src/shared/types.ts → PreloadApi） */
 export interface OnlineSearchApi {
@@ -25,6 +26,8 @@ export function getOnlineSearchApi(): OnlineSearchApi | null {
 export async function searchOnline(keyword: string, sources: BookSource[]): Promise<SearchResultItem[]> {
   const api = getOnlineSearchApi()
   if (!api) throw new Error('当前环境没有在线搜书能力（window.api.searchOnline 不可用）')
-  const items = await api.searchOnline(keyword, sources)
+  // 审核整改：书源带可执行脚本且用户未确认 → 不参与搜索（不执行其脚本）
+  const usable = (Array.isArray(sources) ? sources : []).filter((s) => isSourceScriptAllowed(s))
+  const items = await api.searchOnline(keyword, usable)
   return Array.isArray(items) ? items : []
 }

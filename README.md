@@ -10,7 +10,7 @@
 
 ### 📚 书架
 - **本地导入**：TXT / EPUB / MOBI 拖入即可，自动分章
-- **在线搜书**：内置 78 个书源，同名结果聚合多来源，一键加入书架
+- **在线搜书**：导入你自行准备 / 有权使用的书源 JSON 后，聚合搜索多来源、一键加入书架（本插件不内置任何书源）
 - **书源管理**：搜索、测速、添加、删除书源；**换源**：多候选书源一键切换
 - 分类筛选、排序（最近阅读 / 字数 / 阅读进度 / 书名）、搜索过滤、多选批量操作（分类 / 删除 / 导出 TXT）
 - **关注更新**：自动检查章节变化，书卡显示「更新 +N 章」，有「有更新」筛选与启动行内提示
@@ -112,7 +112,7 @@ docs/                  界面截图
 
 | 想做什么 | 改哪里 |
 |---|---|
-| **加/改书源** | 界面「书源管理 → 添加书源」；内置书源在 `src/main/data/builtin-sources.json`；规则引擎在 `node/source/`（`search / menus / content / rules`） |
+| **加/改书源** | 界面「书源管理 → 添加书源」粘贴自己的书源 JSON；规则引擎在 `node/source/`（`search / menus / content / rules`） |
 | **加一个阅读设置项** | `src/shared/types.ts` 的 `ReaderConfig` / `DEFAULT_READER_CONFIG` → `src/main/readerSettings.ts` → `ReaderSettingsDialog.vue` → `src/reader/ReaderApp.vue` 的 `applyConfig()` |
 | **加一个主窗口弹窗** | 仿 `components/dialogs/DailyRecommendDialog.vue`：新建 `YourDialog.vue` → `App.vue` 加 `xxxOpen` ref + `<YourDialog v-if=...>` → `Bookshelf.vue` 发 emit |
 | **加一个阅读器 AI 行动** | `src/shared/protocol.ts` 的 `ReaderAiAction` → `src/main/readerAi.ts` 写 prompt/解析 → `ReaderApp.vue` 加菜单入口；缓存 `ui/ai-cache`，key `action:hash` |
@@ -139,3 +139,4 @@ docs/                  界面截图
 ## 致谢
 
 灵感来自「摸鱼阅读」的阅读体验。墨玉阅读是全新的独立实现，与其作者无关。
+

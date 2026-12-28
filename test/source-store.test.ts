@@ -248,9 +248,11 @@ describe('importSourceFromTextOrUrl', () => {
     await expect(importSourceFromTextOrUrl(JSON.stringify([{ source_name: '缺字段' }]))).rejects.toThrow()
   })
 
-  it('imports a Legado JS script text (// @name ...) as a type:"legado-js" source', async () => {
+  it('imports a Legado JS script text (// @name ...) as a type:"legado-js" source after consent', async () => {
     const script = '// @name 脚本源\n// @url https://js.example/\nasync function search(k, p) { return [] }'
-    const r = await importSourceFromTextOrUrl(script)
+    // 审核整改：含脚本的书源必须先确认（初次导入抛 SOURCE_SCRIPT_CONFIRM_REQUIRED）
+    await expect(importSourceFromTextOrUrl(script)).rejects.toMatchObject({ code: 'SOURCE_SCRIPT_CONFIRM_REQUIRED' })
+    const r = await importSourceFromTextOrUrl(script, { allowScripts: true })
     expect(r).toEqual({ added: 1, updated: 0 })
     const [s] = getSources()
     expect(s.type).toBe('legado-js')

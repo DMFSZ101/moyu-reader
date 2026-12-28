@@ -4,7 +4,7 @@
   "logo": "logo.png",
   "name": "moyuread",
   "pluginName": "墨玉阅读",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "工位上的隐秘书房 · 墨玉阅读",
   "author": "墨玉阅读",
   "platform": ["win32", "darwin", "linux"],
@@ -102,3 +102,4 @@
     }
   ]
 }
+

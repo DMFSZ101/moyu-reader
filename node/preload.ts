@@ -11,6 +11,7 @@ import { fetchOnlineChapter as fetchOnlineChapterImpl } from './source/content'
 import { fetchOnlineMenus as fetchOnlineMenusImpl } from './source/menus'
 import { httpGet as httpGetImpl, httpGetBuffer } from './source/http'
 import { loadLegadoSources as loadLegadoSourcesImpl } from './source/legadojs'
+import { isSourceScriptAllowed } from '../src/shared/sourceScripts'
 import {
   legadoGetBookshelf as legadoGetBookshelfImpl,
   legadoGetBookshelfResult as legadoGetBookshelfResultImpl,
@@ -144,17 +145,24 @@ try {
       }
     },
     /** 在线搜书：跨书源 buildSearchUrl → httpGet → parseSearchResult（node/source/search.searchOnline） */
-    searchOnline: (keyword: string, sources: BookSource[]) => searchOnlineImpl(keyword, sources),
+    searchOnline: (keyword: string, sources: BookSource[]) =>
+      searchOnlineImpl(keyword, (Array.isArray(sources) ? sources : []).filter((s) => isSourceScriptAllowed(s))),
     /** 在线书信息：目录 + 当前章/相邻章正文（node/source/index.fetchOnlineInfo） */
-    fetchOnlineInfo: (book: any, needMenu: boolean, opts?: { neighbors?: boolean }) =>
-      opts === undefined ? fetchOnlineInfoImpl(book, needMenu) : fetchOnlineInfoImpl(book, needMenu, opts),
+    fetchOnlineInfo: async (book: any, needMenu: boolean, opts?: { neighbors?: boolean }) => {
+      // 审核整改：书源自带可执行脚本且用户未确认 → 不允许执行（返回 null）
+      if (!isSourceScriptAllowed(book?.source)) return null
+      return opts === undefined ? fetchOnlineInfoImpl(book, needMenu) : fetchOnlineInfoImpl(book, needMenu, opts)
+    },
     /** 在线书第 index 章正文（node/source/content.fetchOnlineChapter）；menus 可省一次目录抓取 */
-    fetchOnlineChapter: (book: any, index: number, menus?: ChapterItem[]) =>
-      menus === undefined
-        ? fetchOnlineChapterImpl(book, index)
-        : fetchOnlineChapterImpl(book, index, { menus }),
+    fetchOnlineChapter: async (book: any, index: number, menus?: ChapterItem[]) => {
+      if (!isSourceScriptAllowed(book?.source)) return null
+      return menus === undefined ? fetchOnlineChapterImpl(book, index) : fetchOnlineChapterImpl(book, index, { menus })
+    },
     /** 在线书目录（node/source/menus.fetchOnlineMenus） */
-    fetchOnlineMenus: (book: any) => fetchOnlineMenusImpl(book),
+    fetchOnlineMenus: async (book: any) => {
+      if (!isSourceScriptAllowed(book?.source)) return null
+      return fetchOnlineMenusImpl(book)
+    },
     /** 清空 node 侧内存目录缓存 */
     clearMenuCache: () => clearMenuCacheImpl(),
     /** Legado JS 书源：只读用户本地目录的 .js 文件（node/source/legadojs.loadLegadoSources） */

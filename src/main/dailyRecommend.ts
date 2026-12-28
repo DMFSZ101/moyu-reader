@@ -1,7 +1,7 @@
 // 每日推荐（AI roadmap Step 2）：本地书架口味 → 搜索词 → 在线搜书候选 → 去重 → uTools AI 排序 + 一句理由 → 每日缓存。
 //
 // 设计要点：
-// - 候选池只来自现有在线搜书（searchOnline，78 个书源），AI 只能在候选里挑，不许编造书名；
+// - 候选池只来自现有在线搜书（searchOnline，用户导入的书源），AI 只能在候选里挑，不许编造书名；
 // - utools.ai 缺失 / 抛错 / 返回非 JSON → 确定性兜底（按书源收录数排序），功能照常可用；
 // - 同一天再次打开直接复用 ui/daily-recommend 的缓存，不重复花额度；「换一批」force 重生成；
 // - 不自动调用 AI：只有用户点开「每日推荐」弹窗才会走到 generateDailyRecommend。
@@ -795,3 +795,4 @@ export async function generateDailyRecommend(opts: GenerateDailyRecommendOptions
   if (items.length) saveDailyRecommendCache(cache)
   return cache
 }
+
