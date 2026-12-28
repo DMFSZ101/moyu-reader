@@ -1,6 +1,7 @@
 // 墨玉 · TTS 朗读
 //
 // 用 Web Speech API（window.speechSynthesis + SpeechSynthesisUtterance）朗读阅读器当前页。
+// 音频由操作系统/浏览器的内置语音合成引擎生成；不调用任何第三方 TTS 接口，不上传文本。
 // 状态机 / 语速夹取 / 文本切块都是纯逻辑：speechSynthesis 与 Utterance 由调用方注入，
 // 单测不依赖真实浏览器（见 test/tts.test.ts）。
 //

@@ -571,7 +571,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
               <span class="val">{{ Number(draft.ttsRate).toFixed(2) }}×</span>
             </div>
           </div>
-          <p class="hint">阅读器右上角的朗读按钮或当前页右键菜单「TTS 朗读」会朗读当前页全文；这里是朗读语速（0.8–2.0，默认 1.0）。</p>
+          <p class="hint">阅读器右上角的朗读按钮或当前页右键菜单「TTS 朗读」会朗读当前页全文；这里是朗读语速（0.8–2.0，默认 1.0）。朗读由系统内置语音合成（Web Speech API）完成，不调用第三方接口、不上传文本。</p>
         </div>
 
         <!-- AI 功能（第 5 个 tab） -->

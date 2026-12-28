@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import Icon from '../Icon.vue'
 import {
   exportBackup,
+  clearAllLocalData,
   getBackupOverview,
   importBackup,
   validateBackup,
@@ -22,6 +23,8 @@ const lastImport = ref<ImportBackupResult | null>(null)
 const importErrors = ref<string[]>([])
 /** 选完文件后待确认的导入（校验通过才设置；确认前不写库） */
 const pendingImport = ref<{ name: string; text: string; docCount: number; attachmentCount: number } | null>(null)
+/** 清空本地数据的二次确认 */
+const confirmClear = ref(false)
 const fileInput = ref<HTMLInputElement | null>(null)
 
 const sizeText = computed(() => {
@@ -134,6 +137,25 @@ function confirmImport(): void {
   }
 }
 
+function doClearLocalData(): void {
+  if (busy.value) return
+  busy.value = true
+  error.value = ''
+  notice.value = ''
+  try {
+    const r = clearAllLocalData()
+    confirmClear.value = false
+    if (r.ok) notice.value = `已清空本地数据：${r.removed} 条`
+    else error.value = r.error || '清空失败'
+    refresh()
+    if (r.removed > 0) emit('imported')
+  } catch (e: any) {
+    error.value = '清空失败：' + String(e?.message || e)
+  } finally {
+    busy.value = false
+  }
+}
+
 function onKeydown(e: KeyboardEvent): void {
   if (e.key === 'Escape') {
     e.preventDefault()
@@ -203,6 +225,9 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
           <button class="btn" type="button" :disabled="busy || !!pendingImport" @click="chooseImportFile">
             <Icon name="i-upload" :size="16" aria-hidden="true" />从备份恢复
           </button>
+          <button class="btn" type="button" :disabled="busy || !!pendingImport" @click="confirmClear = true">
+            <Icon name="i-trash" :size="16" aria-hidden="true" />清空本地数据
+          </button>
           <input
             ref="fileInput"
             class="file-input"
@@ -223,6 +248,17 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
           <div class="confirm-actions">
             <button class="btn sm" type="button" :disabled="busy" @click="cancelImport">取消</button>
             <button class="btn sm primary" type="button" :disabled="busy" @click="confirmImport">确认恢复</button>
+          </div>
+        </div>
+
+        <div v-if="confirmClear" class="confirm" role="alertdialog" aria-modal="true" aria-label="确认清空本地数据">
+          <p class="confirm-title">确认清空全部本地数据？</p>
+          <p class="confirm-text">
+            将删除本机 uTools 中墨玉阅读的全部数据（书架、阅读进度、设置、书源、缓存、统计）——不可恢复；建议先「导出备份」。
+          </p>
+          <div class="confirm-actions">
+            <button class="btn sm" type="button" :disabled="busy" @click="confirmClear = false">取消</button>
+            <button class="btn sm primary" type="button" :disabled="busy" @click="doClearLocalData">确认清空</button>
           </div>
         </div>
 

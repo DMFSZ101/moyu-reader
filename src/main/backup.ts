@@ -560,3 +560,43 @@ export function importBackup(input: unknown): ImportBackupResult {
     errors,
   }
 }
+
+/* ----------------------------- 清空本地数据 ----------------------------- */
+
+export interface ClearLocalDataResult {
+  ok: boolean
+  removed: number
+  error: string
+}
+
+/**
+ * 清空墨玉阅读在本机 uTools 存储里的全部数据（书架/阅读进度/设置/书源/缓存/统计；含附件）。
+ * 与「导出备份」配对：迁移或退役时用。删除不可恢复——调用方必须先让用户确认。
+ */
+export function clearAllLocalData(): ClearLocalDataResult {
+  const u = utoolsAny()
+  const db = u?.db
+  const ds = u?.dbStorage
+  const ids = new Set<string>()
+  try {
+    for (const prefix of BACKUP_PREFIXES) {
+      const list = typeof db?.allDocs === 'function' ? db.allDocs(prefix) : null
+      if (Array.isArray(list)) for (const d of list) if (d?._id) ids.add(String(d._id))
+    }
+    if (typeof ds?.getItem === 'function' && ds.getItem(LEGADO_SYNC_URLS_KEY) != null) ids.add(LEGADO_SYNC_URLS_KEY)
+  } catch (e: any) {
+    return { ok: false, removed: 0, error: String(e?.message || e) }
+  }
+  let removed = 0
+  const errors: string[] = []
+  for (const id of ids) {
+    try {
+      if (typeof db?.remove === 'function') db.remove(id)
+      if (typeof ds?.removeItem === 'function') ds.removeItem(id)
+      removed++
+    } catch (e: any) {
+      errors.push(id + ': ' + String(e?.message || e))
+    }
+  }
+  return { ok: errors.length === 0, removed, error: errors.length ? errors.join('; ') : '' }
+}

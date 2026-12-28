@@ -1,25 +1,27 @@
-// 主窗口 preload：把只有 Node 才能做的本地书能力暴露为 window.api。
+﻿// 主窗口 preload：把只有 Node 才能做的本地书能力暴露为 window.api。
 import { ipcRenderer } from 'electron'
 import { createHash } from 'node:crypto'
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { parseLocalBook } from './local-book'
-import { searchOnline as searchOnlineImpl } from './source/search'
-import { fetchOnlineInfo as fetchOnlineInfoImpl, clearMenuCache as clearMenuCacheImpl } from './source/index'
-import { fetchOnlineChapter as fetchOnlineChapterImpl } from './source/content'
-import { fetchOnlineMenus as fetchOnlineMenusImpl } from './source/menus'
-import { httpGet as httpGetImpl, httpGetBuffer } from './source/http'
-import { loadLegadoSources as loadLegadoSourcesImpl } from './source/legadojs'
+import { parseLocalBook } from './local-book-api.js'
 import { isSourceScriptAllowed } from '../src/shared/sourceScripts'
 import {
+  searchOnline as searchOnlineImpl,
+  fetchOnlineInfo as fetchOnlineInfoImpl,
+  clearMenuCache as clearMenuCacheImpl,
+  fetchOnlineChapter as fetchOnlineChapterImpl,
+  fetchOnlineMenus as fetchOnlineMenusImpl,
+  httpGet as httpGetImpl,
+  httpGetBuffer,
+  loadLegadoSources as loadLegadoSourcesImpl,
   legadoGetBookshelf as legadoGetBookshelfImpl,
   legadoGetBookshelfResult as legadoGetBookshelfResultImpl,
   legadoGetChapterList as legadoGetChapterListImpl,
   legadoGetBookContent as legadoGetBookContentImpl,
   legadoSaveBookProgress as legadoSaveBookProgressImpl,
   legadoDeleteBook as legadoDeleteBookImpl,
-} from './legado'
+} from './source-api.js'
 import type { BookSource } from '../src/shared/source-types'
 import type { ChapterItem } from '../src/shared/types'
 
@@ -209,3 +211,4 @@ try {
   recordPreloadError('preload api init', e)
 }
 export default api
+
