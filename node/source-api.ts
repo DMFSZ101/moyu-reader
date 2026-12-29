@@ -1,9 +1,9 @@
 // 在线书源引擎 · 小调度壳（dist/source-api.js，几 KB）
 // 书源解析 / HTTP(含编码转换) / Legado JS 各自是独立按需加载的子 bundle：
-//   source-bundle-search.js   searchOnline
-//   source-bundle-reader.js   fetchOnlineInfo / fetchOnlineChapter / fetchOnlineMenus
-//   source-bundle-http.js     httpGet / httpGetBuffer
-//   source-bundle-legado.js   loadLegadoSources / legado* 同步客户端
+//   source-bundle-search.mjs  searchOnline
+//   source-bundle-reader.mjs  fetchOnlineInfo / fetchOnlineChapter / fetchOnlineMenus
+//   source-bundle-http.mjs    httpGet / httpGetBuffer
+//   source-bundle-legado.mjs  loadLegadoSources / legado* 同步客户端
 // 只有第一次调用某一类能力时才 require 对应 bundle —— preload 启动不再解析 2MB。
 
 const loaded: Record<string, any> = {}
@@ -28,7 +28,24 @@ async function loadMod(kind: 'search' | 'reader' | 'http' | 'legado'): Promise<a
     }
     return loaded[kind]
   }
-  loaded[kind] = require('./source-bundle-' + kind)
+  switch (kind) {
+    case 'search':
+      // @ts-ignore -- 构建产物是 .mjs（esbuild code splitting），tsconfig 只解析 .ts
+      loaded[kind] = await import('./source-bundle-search.mjs')
+      break
+    case 'reader':
+      // @ts-ignore -- 构建产物是 .mjs（esbuild code splitting），tsconfig 只解析 .ts
+      loaded[kind] = await import('./source-bundle-reader.mjs')
+      break
+    case 'http':
+      // @ts-ignore -- 构建产物是 .mjs（esbuild code splitting），tsconfig 只解析 .ts
+      loaded[kind] = await import('./source-bundle-http.mjs')
+      break
+    case 'legado':
+      // @ts-ignore -- 构建产物是 .mjs（esbuild code splitting），tsconfig 只解析 .ts
+      loaded[kind] = await import('./source-bundle-legado.mjs')
+      break
+  }
   return loaded[kind]
 }
 
