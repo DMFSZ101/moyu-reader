@@ -2,7 +2,7 @@
 // 按 <mbp:pagebreak/> 切段，清 HTML，拼回正文。
 import * as fs from 'node:fs'
 import type { LocalParseResult } from '../../src/shared/types'
-import mobiModule from 'js-mobi/dist/Mobi'
+import { mobiModule } from '../source-deps'
 
 /** 与原版 cleanHtmlContent 逐行等价 */
 function cleanHtmlContent(content: string): string {

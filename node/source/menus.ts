@@ -6,7 +6,7 @@
 //      API 目录（source_type:'2' + book_menu 含 key$$/index$$ → item_id/item_name/item_url）、
 //      HTML 多页目录（book_menu_multi：book_menu_next_url 的 JS 表达式或 book_menu_multi_node，最多 20 页，按 url 去重）。
 // 不覆盖：menu_pagination（分页 API 目录）与 menu_native（无头浏览器）—— 后续任务再说。
-import * as cheerio from 'cheerio'
+import { cheerio } from '../source-deps'
 import type { BookSource } from '../../src/shared/source-types'
 import type { ChapterItem } from '../../src/shared/types'
 import { absUrl } from './search'

@@ -14,10 +14,17 @@ const web = { bundle: true, platform: 'browser', format: 'iife', target: 'es2020
 // main.ts 里 import './theme.css' / './reader.css'，esbuild 会顺带产出 dist/app.css、dist/reader.css（CSS 的唯一来源）。
 await esbuild.build({ ...web, entryPoints: [p('src/main/main.ts')], outfile: p('dist/app.js') })
 await esbuild.build({ ...web, entryPoints: [p('src/reader/main.ts')], outfile: p('dist/reader.js') })
-const node = { bundle: true, platform: 'node', format: 'cjs', target: 'node18', external: ['electron'], logLevel: 'info' }
+const node = { bundle: true, platform: 'node', format: 'cjs', target: 'node18', external: ['electron'], keepNames: true, logLevel: 'info' }
+const externalSourceDeps = {
+  name: 'external-source-deps',
+  setup(build) {
+    build.onResolve({ filter: /source-deps$/ }, () => ({ path: './source-deps.js', external: true }))
+  },
+}
+await esbuild.build({ ...node, entryPoints: [p('node/source-deps.ts')], outfile: p('dist/source-deps.js') })
 // preload 只保留文件读写 / 窗口 / TTS 的最小封装；在线书源引擎是独立 bundle（dist/source-api.js）
 await esbuild.build({ ...node, external: ['electron', './source-api.js'], entryPoints: [p('node/preload.ts')], outfile: p('dist/preload.js') })
-await esbuild.build({ ...node, entryPoints: [p('node/local-book-api.ts')], outfile: p('dist/local-book-api.js') })
+await esbuild.build({ ...node, plugins: [externalSourceDeps], entryPoints: [p('node/local-book-api.ts')], outfile: p('dist/local-book-api.js') })
 const externalSourceBundles = {
   name: 'external-source-bundles',
   setup(build) {
@@ -25,12 +32,12 @@ const externalSourceBundles = {
   },
 }
 await esbuild.build({ ...node, external: ['electron'], plugins: [externalSourceBundles], entryPoints: [p('node/source-api.ts')], outfile: p('dist/source-api.js') })
-await esbuild.build({ ...node, entryPoints: [p('node/source-bundle-search.ts')], outfile: p('dist/source-bundle-search.js') })
-await esbuild.build({ ...node, entryPoints: [p('node/source-bundle-reader.ts')], outfile: p('dist/source-bundle-reader.js') })
-await esbuild.build({ ...node, entryPoints: [p('node/source-bundle-http.ts')], outfile: p('dist/source-bundle-http.js') })
-await esbuild.build({ ...node, entryPoints: [p('node/source-bundle-legado.ts')], outfile: p('dist/source-bundle-legado.js') })
+await esbuild.build({ ...node, plugins: [externalSourceDeps], entryPoints: [p('node/source-bundle-search.ts')], outfile: p('dist/source-bundle-search.js') })
+await esbuild.build({ ...node, plugins: [externalSourceDeps], entryPoints: [p('node/source-bundle-reader.ts')], outfile: p('dist/source-bundle-reader.js') })
+await esbuild.build({ ...node, plugins: [externalSourceDeps], entryPoints: [p('node/source-bundle-http.ts')], outfile: p('dist/source-bundle-http.js') })
+await esbuild.build({ ...node, plugins: [externalSourceDeps], entryPoints: [p('node/source-bundle-legado.ts')], outfile: p('dist/source-bundle-legado.js') })
 await esbuild.build({ ...node, entryPoints: [p('node/reader-preload.ts')], outfile: p('dist/reader-preload.js') })
-for (const f of ['plugin.json', 'index.html', 'reader.html']) if (existsSync(p(f))) cpSync(p(f), p('dist', f))
+for (const f of ['plugin.json', 'index.html', 'reader.html', 'BUILD-PROVENANCE.md']) if (existsSync(p(f))) cpSync(p(f), p('dist', f))
 if (existsSync(p('public'))) cpSync(p('public'), dist, { recursive: true })
 
 // uTools 的 preload.js 以 CommonJS 方式加载。项目根 package.json 是 "type": "module"，
