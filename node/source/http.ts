@@ -7,6 +7,7 @@ import { request as httpsRequest } from 'node:https'
 import { brotliDecompressSync, gunzipSync, inflateSync } from 'node:zlib'
 import iconv from 'iconv-lite'
 import jschardet from 'jschardet'
+import { assertPublicHttpUrl } from './netGuard'
 
 export interface HttpGetOptions {
   /** 请求头（不区分大小写由 Node 处理） */
@@ -26,6 +27,8 @@ export interface HttpGetOptions {
   insecureHTTPParser?: boolean
   /** TLS 证书校验：true=校验，false=跳过（默认 false，对齐原版目录请求的 strictSSL:false） */
   strictSSL?: boolean
+  /** 仅受信任的本地服务（如 Legado 同步 / 单测本地 server）设为 true；书源抓取永远不要传 */
+  allowPrivate?: boolean
 }
 
 export interface HttpResponse {
@@ -37,6 +40,8 @@ export interface HttpResponse {
 
 const DEFAULT_TIMEOUT = 10_000
 const DEFAULT_MAX_REDIRECTS = 5
+export const HTTP_MAX_RESPONSE_BYTES = 8 * 1024 * 1024
+export const HTTP_MAX_CONCURRENCY = 8
 
 /** 从 Content-Type 里取 charset（大小写不敏感；没有就返回 ''）。 */
 export function getCharsetFromContentType(contentType?: string): string {
@@ -117,6 +122,7 @@ function requestOnce(
   timeout: number,
   insecureHTTPParser: boolean,
   rejectUnauthorized: boolean,
+  allowPrivate: boolean = false,
 ): Promise<RawResponse> {
   return new Promise((resolve, reject) => {
     let u: URL
@@ -130,13 +136,28 @@ function requestOnce(
       reject(new Error('不支持的协议: ' + u.protocol))
       return
     }
+    if (!allowPrivate) {
+      try {
+        assertPublicHttpUrl(url)
+      } catch (e: any) {
+        reject(e)
+        return
+      }
+    }
     // node:http 的 RequestOptions 类型没有 rejectUnauthorized（node:https 才有）：交叉补上。
     const requestOptions: RequestOptions & { rejectUnauthorized?: boolean } = { method, headers, insecureHTTPParser }
     if (u.protocol === 'https:') requestOptions.rejectUnauthorized = rejectUnauthorized
     const req = (u.protocol === 'https:' ? httpsRequest : httpRequest)(u, requestOptions, (res) => {
       const chunks: Buffer[] = []
+      let total = 0
       res.on('data', (chunk: Buffer | string) => {
-        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+        const b = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+        total += b.length
+        if (total > HTTP_MAX_RESPONSE_BYTES) {
+          res.destroy(new Error('响应过大（超过 ' + HTTP_MAX_RESPONSE_BYTES + ' 字节）'))
+          return
+        }
+        chunks.push(b)
       })
       res.on('end', () => {
         resolve({ status: res.statusCode || 0, headers: res.headers, buf: Buffer.concat(chunks) })
@@ -163,7 +184,31 @@ interface HttpRawResult {
 }
 
 /** httpGet / httpGetBuffer 共用：GET（可 method/body）→ 3xx 重定向 → 超时的请求循环。 */
+let activeHttp = 0
+const httpWaiters: Array<() => void> = []
+function acquireHttpSlot(): Promise<void> {
+  if (activeHttp < HTTP_MAX_CONCURRENCY) {
+    activeHttp++
+    return Promise.resolve()
+  }
+  return new Promise((resolve) => httpWaiters.push(() => { activeHttp++; resolve() }))
+}
+function releaseHttpSlot(): void {
+  activeHttp--
+  const next = httpWaiters.shift()
+  if (next) next()
+}
+
 async function httpRequestRaw(url: string, options: HttpGetOptions = {}): Promise<HttpRawResult> {
+  await acquireHttpSlot()
+  try {
+    return await httpRequestRawInner(url, options)
+  } finally {
+    releaseHttpSlot()
+  }
+}
+
+async function httpRequestRawInner(url: string, options: HttpGetOptions = {}): Promise<HttpRawResult> {
   let currentUrl = String(url ?? '').trim()
   let method = String(options.method || 'GET').toUpperCase()
   let body = options.body
@@ -176,7 +221,7 @@ async function httpRequestRaw(url: string, options: HttpGetOptions = {}): Promis
   for (let hop = 0; hop <= maxRedirects; hop++) {
     let raw: RawResponse
     try {
-      raw = await requestOnce(currentUrl, method, headers, body, timeout, insecureHTTPParser, rejectUnauthorized)
+      raw = await requestOnce(currentUrl, method, headers, body, timeout, insecureHTTPParser, rejectUnauthorized, options.allowPrivate === true)
     } catch {
       return { ok: false, status: 0, buf: Buffer.alloc(0), finalUrl: currentUrl }
     }

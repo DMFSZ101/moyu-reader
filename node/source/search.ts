@@ -9,6 +9,7 @@ import { filterContent, getResultByRule, getUrlDealJs } from './rules'
 import { httpGet, type HttpGetOptions, type HttpResponse } from './http'
 import { isLegadoJsSource } from '../../src/shared/legado-meta'
 import { searchLegado } from './legadojs'
+import { runSandboxFunctionBody } from './exprSandbox'
 
 const KEYWORD_PLACEHOLDER = '###keyword###'
 
@@ -249,8 +250,7 @@ export function parseSearchApi(jsonText: string, source: BookSource): SearchResu
     // 如果配置了 book_id_parse，则执行自定义 JS 处理 book_id（原版 new Function('book_id', …)）
     if (sr.book_id_parse && String(sr.book_id_parse).trim()) {
       try {
-        const parseFunction = new Function('book_id', String(sr.book_id_parse))
-        const parsedResult = parseFunction(bookId)
+        const parsedResult = runSandboxFunctionBody(String(sr.book_id_parse), ['book_id'], [bookId])
         if (parsedResult) bookId = parsedResult
       } catch {
         // book_id_parse 执行错误：按原版保留原 book_id

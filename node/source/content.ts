@@ -17,6 +17,7 @@ import { httpGet, type HttpGetOptions, type HttpResponse } from './http'
 import { fetchOnlineMenus, type MenuBook } from './menus'
 import { isLegadoJsSource } from '../../src/shared/legado-meta'
 import { fetchLegadoChapter } from './legadojs'
+import { runSandboxExpression } from './exprSandbox'
 
 /** 正文请求超时：原版 getHtml 的 content_timeout 缺省 6500ms。 */
 export const CONTENT_TIMEOUT = 6500
@@ -358,8 +359,7 @@ function sleep(ms: number): Promise<void> {
 
 /** 原版 eval(表达式)：给 has_next / next_url 用，变量 result / curPage。 */
 function evalApiExpression(expr: unknown, result: any, curPage: number | undefined): any {
-  const fn = new Function('result', 'curPage', '"use strict"; return (' + String(expr) + '\n);')
-  return fn(result, curPage)
+  return runSandboxExpression(String(expr), { result, curPage })
 }
 
 function substituteIds(url: string, book: ChapterBook, itemId?: string): string {

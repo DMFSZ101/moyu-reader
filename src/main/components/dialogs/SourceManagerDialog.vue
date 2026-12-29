@@ -309,6 +309,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
           spellcheck="false"
           placeholder="请输入书源地址，或在此粘贴书源 JSON（以 [ 开头）"
         ></textarea>
+        <p class="hint">请只导入你有权使用的书源；书源内容来自第三方，可能涉及版权内容。本插件不内置任何书源，亦不对第三方内容负责。</p>
         <p v-if="addError" class="err" role="alert">{{ addError }}</p>
         <div class="add-actions">
           <button class="btn primary" type="button" :disabled="busy" @click="submitAdd">

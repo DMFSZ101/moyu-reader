@@ -64,10 +64,17 @@ export function sourceNeedsScriptConsent(source: unknown): boolean {
   return collectSourceScripts(source).length > 0
 }
 
-/** 简单 FNV-1a 32bit；指纹 = 字段+原文（脚本改了 → 指纹变 → 旧确认作废） */
+/** 简单 FNV-1a 32bit；指纹 = URL + 字段 + 原文（URL 或脚本改了 → 指纹变 → 旧确认作废） */
 export function sourceScriptFingerprint(source: unknown): string {
   const pieces = collectSourceScripts(source)
-  const s = JSON.stringify(pieces)
+  let url = ''
+  try {
+    const o = source as { source_url?: unknown; legado_js_path?: unknown } | null
+    url = String(o?.source_url ?? '') + '|' + String(o?.legado_js_path ?? '')
+  } catch {
+    /* ignore */
+  }
+  const s = JSON.stringify({ url, pieces })
   let h = 2166136261
   for (let i = 0; i < s.length; i++) {
     h ^= s.charCodeAt(i)

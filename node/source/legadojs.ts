@@ -419,6 +419,7 @@ function legadoWorkerMain(): void {
   let httpSeq = 0
   const httpPending = new Map<number, { resolve: (v: any) => void; reject: (e: Error) => void }>()
   function httpCall(method: string, args: any[]): Promise<any> {
+    try { assertPublicUrl(args[0]) } catch (e: any) { return Promise.reject(e) }
     return new Promise(function (resolve: any, reject: any) {
       const id = ++httpSeq
       httpPending.set(id, { resolve: resolve, reject: reject })
@@ -453,8 +454,19 @@ function legadoWorkerMain(): void {
     remove: function (h: any, s: any) { return syncCall('dom.remove', [h, s]) },
   }
 
+  function assertPublicUrl(input: any): void {
+    let u: URL
+    try { u = new URL(typeof input === 'string' ? input : String(input && input.url ? input.url : input)) } catch { throw new Error('无效的 URL') }
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error('不允许的协议: ' + u.protocol)
+    const h = String(u.hostname || '').toLowerCase().replace(/^\[|\]$/g, '')
+    if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h === '::1' || /^(10\.|127\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.)/.test(h)) throw new Error('不允许访问本机/内网地址: ' + h)
+  }
+  const guardedFetch = async function (input: any, init?: any) {
+    assertPublicUrl(input)
+    return (globalThis as any).fetch(input, init)
+  }
   const sandbox: any = {
-    fetch: (globalThis as any).fetch,
+    fetch: guardedFetch,
     Headers: (globalThis as any).Headers,
     Request: (globalThis as any).Request,
     Response: (globalThis as any).Response,
@@ -472,7 +484,7 @@ function legadoWorkerMain(): void {
       http: {
         get: function (url: any, headersOrOptions?: any) { return httpCall('get', [url, headersOrOptions]) },
         post: function (url: any, body?: any, headers?: any) { return httpCall('post', [url, body, headers]) },
-        fetch: function (input: any, init?: any) { return (globalThis as any).fetch(input, init) },
+        fetch: function (input: any, init?: any) { return guardedFetch(input, init) },
       },
       dom: dom,
       log: log,

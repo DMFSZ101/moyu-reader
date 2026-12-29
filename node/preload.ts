@@ -4,8 +4,8 @@ import { createHash } from 'node:crypto'
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { parseLocalBook } from './local-book-api.js'
 import { isSourceScriptAllowed } from '../src/shared/sourceScripts'
+import { parseLocalBook } from './local-book-api.js'
 import {
   searchOnline as searchOnlineImpl,
   fetchOnlineInfo as fetchOnlineInfoImpl,

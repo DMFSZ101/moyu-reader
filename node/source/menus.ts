@@ -14,6 +14,7 @@ import { getResultByRule, getUrlDealJs } from './rules'
 import { httpGet, type HttpGetOptions, type HttpResponse } from './http'
 import { isLegadoJsSource } from '../../src/shared/legado-meta'
 import { fetchLegadoMenus } from './legadojs'
+import { runSandboxExpression } from './exprSandbox'
 
 /** 目录页请求超时：原版 getMenus 固定 7000ms。 */
 export const MENU_TIMEOUT = 7000
@@ -143,8 +144,7 @@ function computeNextMenuUrl($: cheerio.CheerioAPI, source: BookSource, menuUrl: 
     if (typeof expression !== 'string' || !expression.trim()) {
       throw new Error('book_menu_next_url 必须是非空的 JS 表达式')
     }
-    const fn = new Function('$', 'menuUrl', '"use strict"; return (' + expression + '\n);')
-    const nextHref = fn($, menuUrl)
+    const nextHref = runSandboxExpression(expression, { $, menuUrl })
     if (nextHref === '' || nextHref === null || nextHref === undefined) return null
     if (typeof nextHref !== 'string' || !nextHref.trim()) {
       throw new Error('book_menu_next_url 必须返回 URL 字符串、空字符串或 null')

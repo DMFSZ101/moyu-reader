@@ -2,6 +2,7 @@
 // 语义来源：moyu-reader-re/analysis/report-online.md §1.4 与 preload.js:2846-2907（getResultByRule）、
 // preload.js:2823-2844（getUrlDealJs）、preload.js:2142-2157（filterContent）。
 // 纯函数、无网络。
+import { runSandboxExpression } from './exprSandbox'
 
 /**
  * 根据规则从结果集中取对象/数组（原版 getResultByRule 的等价实现）。
@@ -78,8 +79,7 @@ export function getUrlDealJs(url: string): string {
       if (expression) {
         let result: any = ''
         try {
-          // eslint-disable-next-line no-eval
-          result = eval(expression)
+          result = runSandboxExpression(expression, { url })
         } catch {
           // 原版 console.error 后 result 仍为 ''
         }

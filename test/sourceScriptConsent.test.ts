@@ -80,6 +80,15 @@ describe('sourceScripts: consent gate', () => {
     expect(store.get(SOURCE_SCRIPT_CONSENT_KEY)).toBeTruthy()
   })
 
+  it('changing the source URL also invalidates old consent (URL + script fingerprint)', () => {
+    const a = makeSource({ has_next: 'result.data.next' })
+    const b = makeSource({ has_next: 'result.data.next', source_url: 'https://another.example/' })
+    approveSourceScripts([a])
+    expect(isSourceScriptConfirmed(a)).toBe(true)
+    expect(isSourceScriptConfirmed(b)).toBe(false)
+    expect(sourceScriptFingerprint(a)).not.toBe(sourceScriptFingerprint(b))
+  })
+
   it('changing the script text invalidates old consent (fingerprint changes)', () => {
     const a = makeSource({ has_next: 'result.data.next' })
     const b = makeSource({ has_next: 'result.data.more' })

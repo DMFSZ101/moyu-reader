@@ -5,6 +5,10 @@ import { gzipSync } from 'node:zlib'
 import iconv from 'iconv-lite'
 import { decodeText, decompressBody, getCharsetFromContentType, getTransportOptions, httpGet, httpGetBuffer } from '../../node/source/http'
 
+// 这些用例用本机 127.0.0.1 的临时 HTTP server 测底层 httpGet；SSRF 守卫默认拦内网，测试显式 allowPrivate。
+const httpGetLocal = (url: string, options: any = {}) => httpGet(url, { allowPrivate: true, ...options })
+const httpGetBufferLocal = (url: string, options: any = {}) => httpGetBuffer(url, { allowPrivate: true, ...options })
+
 describe('getCharsetFromContentType', () => {
   it('extracts charset case-insensitively, with or without quotes', () => {
     expect(getCharsetFromContentType('text/html; charset=UTF-8')).toBe('utf-8')
@@ -93,7 +97,7 @@ describe('httpGet (local node:http server)', () => {
   })
 
   it('GETs a page: status / text / finalUrl', async () => {
-    expect(await httpGet(`${base}/hello`)).toEqual({
+    expect(await httpGetLocal(`${base}/hello`)).toEqual({
       ok: true,
       status: 200,
       text: 'hello 你好',
@@ -102,26 +106,26 @@ describe('httpGet (local node:http server)', () => {
   })
 
   it('follows a 3xx redirect and reports the final URL', async () => {
-    const res = await httpGet(`${base}/redirect`)
+    const res = await httpGetLocal(`${base}/redirect`)
     expect(res).toMatchObject({ ok: true, status: 200, text: 'hello 你好', finalUrl: `${base}/hello` })
   })
 
   it('decompresses a gzip response body', async () => {
-    const res = await httpGet(`${base}/gzip`)
+    const res = await httpGetLocal(`${base}/gzip`)
     expect(res).toMatchObject({ ok: true, status: 200, text: 'gzip 内容' })
   })
 
   it('decodes the charset from Content-Type (gbk)', async () => {
-    const res = await httpGet(`${base}/gbk`)
+    const res = await httpGetLocal(`${base}/gbk`)
     expect(res.text).toBe('中文目录')
   })
 
   it('returns ok:false for a non-2xx response', async () => {
-    expect(await httpGet(`${base}/missing`)).toMatchObject({ ok: false, status: 404 })
+    expect(await httpGetLocal(`${base}/missing`)).toMatchObject({ ok: false, status: 404 })
   })
 
   it('httpGetBuffer returns raw bytes unchanged (binary images)', async () => {
-    const res = await httpGetBuffer(`${base}/img`)
+    const res = await httpGetBufferLocal(`${base}/img`)
     expect(res.ok).toBe(true)
     expect(res.status).toBe(200)
     expect([...res.buf]).toEqual([137, 80, 78, 71, 0, 255])
@@ -132,7 +136,7 @@ describe('httpGet (local node:http server)', () => {
     await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', resolve))
     const port = (probe.address() as AddressInfo).port
     await new Promise<void>((resolve, reject) => probe.close((err) => (err ? reject(err) : resolve())))
-    expect(await httpGet(`http://127.0.0.1:${port}/`)).toMatchObject({ ok: false, status: 0, text: '' })
+    expect(await httpGetLocal(`http://127.0.0.1:${port}/`)).toMatchObject({ ok: false, status: 0, text: '' })
   })
 
   it('tolerates a malformed (folded) response header by default, fails when insecureHTTPParser:false', async () => {
@@ -146,9 +150,9 @@ describe('httpGet (local node:http server)', () => {
     await new Promise<void>((resolve) => rawServer.listen(0, '127.0.0.1', resolve))
     const port = (rawServer.address() as AddressInfo).port
     try {
-      const tolerant = await httpGet(`http://127.0.0.1:${port}/`)
+    const tolerant = await httpGetLocal(`http://127.0.0.1:${port}/`)
       expect(tolerant).toMatchObject({ ok: true, status: 200, text: 'ok' })
-      const strict = await httpGet(`http://127.0.0.1:${port}/`, { insecureHTTPParser: false })
+    const strict = await httpGetLocal(`http://127.0.0.1:${port}/`, { insecureHTTPParser: false })
       expect(strict.ok).toBe(false)
       expect(strict.status).toBe(0)
     } finally {
