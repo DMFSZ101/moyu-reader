@@ -8,7 +8,7 @@
 
 const loaded: Record<string, any> = {}
 
-async function loadMod(kind: 'search' | 'reader' | 'http' | 'legado'): Promise<any> {
+async function loadMod(kind: 'search' | 'reader' | 'http' | 'legado' | 'localBook'): Promise<any> {
   if (loaded[kind]) return loaded[kind]
   if (typeof process !== 'undefined' && process.env && process.env.VITEST) {
     // vitest 只认 TS 入口：走动态 import（Vite 解析）
@@ -24,6 +24,9 @@ async function loadMod(kind: 'search' | 'reader' | 'http' | 'legado'): Promise<a
         break
       case 'legado':
         loaded[kind] = await import('./source-bundle-legado')
+        break
+      case 'localBook':
+        loaded[kind] = await import('./local-book-api')
         break
     }
     return loaded[kind]
@@ -44,6 +47,10 @@ async function loadMod(kind: 'search' | 'reader' | 'http' | 'legado'): Promise<a
     case 'legado':
       // @ts-ignore -- 构建产物是 .mjs（esbuild code splitting），tsconfig 只解析 .ts
       loaded[kind] = await import('./source-bundle-legado.mjs')
+      break
+    case 'localBook':
+      // @ts-ignore -- 构建产物是 .mjs（esbuild code splitting），tsconfig 只解析 .ts
+      loaded[kind] = await import('./local-book-api.mjs')
       break
   }
   return loaded[kind]
@@ -95,4 +102,8 @@ export function clearMenuCache(): void {
   } catch {
     /* ignore */
   }
+}
+
+export async function parseLocalBook(...args: any[]): Promise<any> {
+  return (await loadMod('localBook')).parseLocalBook(...args)
 }

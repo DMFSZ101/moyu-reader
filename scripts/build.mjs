@@ -16,7 +16,7 @@ await esbuild.build({ ...web, entryPoints: [p('src/main/main.ts')], outfile: p('
 await esbuild.build({ ...web, entryPoints: [p('src/reader/main.ts')], outfile: p('dist/reader.js') })
 const node = { bundle: true, platform: 'node', format: 'cjs', target: 'node18', external: ['electron'], keepNames: true, logLevel: 'info' }
 // preload 只保留文件读写 / 窗口 / TTS 的最小封装；在线书源引擎是独立 bundle（dist/source-api.js）
-await esbuild.build({ ...node, external: ['*'], entryPoints: [p('node/preload.ts')], outfile: p('dist/preload.js') })
+await esbuild.build({ ...node, external: ['electron', './source-api.js'], entryPoints: [p('node/preload.ts')], outfile: p('dist/preload.js') })
 // 4 个 source-bundle 一起 build + ESM code splitting：cheerio / iconv-lite / jschardet 等只进共享 chunk 一次
 await esbuild.build({
   ...node, format: 'esm', splitting: true, outdir: p('dist'),
