@@ -4,7 +4,7 @@
   "logo": "logo.png",
   "name": "moyuread",
   "pluginName": "墨玉阅读",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "description": "工位上的隐秘书房 · 墨玉阅读（不内置书源，用户自行导入）",
   "author": "墨玉阅读",
   "platform": ["win32", "darwin", "linux"],
