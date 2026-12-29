@@ -1,14 +1,14 @@
 // 在线书源引擎 · 小调度壳（dist/source-api.js，几 KB）
 // 书源解析 / HTTP(含编码转换) / Legado JS 各自是独立按需加载的子 bundle：
-//   source-bundle-search.mjs  searchOnline
-//   source-bundle-reader.mjs  fetchOnlineInfo / fetchOnlineChapter / fetchOnlineMenus
-//   source-bundle-http.mjs    httpGet / httpGetBuffer
-//   source-bundle-legado.mjs  loadLegadoSources / legado* 同步客户端
+//   source-bundle-search.js   searchOnline
+//   source-bundle-reader.js   fetchOnlineInfo / fetchOnlineChapter / fetchOnlineMenus
+//   source-bundle-http.js     httpGet / httpGetBuffer
+//   source-bundle-legado.js   loadLegadoSources / legado* 同步客户端
 // 只有第一次调用某一类能力时才 require 对应 bundle —— preload 启动不再解析 2MB。
 
 const loaded: Record<string, any> = {}
 
-async function loadMod(kind: 'search' | 'reader' | 'http' | 'legado' | 'localBook'): Promise<any> {
+async function loadMod(kind: 'search' | 'reader' | 'http' | 'legado'): Promise<any> {
   if (loaded[kind]) return loaded[kind]
   if (typeof process !== 'undefined' && process.env && process.env.VITEST) {
     // vitest 只认 TS 入口：走动态 import（Vite 解析）
@@ -25,32 +25,21 @@ async function loadMod(kind: 'search' | 'reader' | 'http' | 'legado' | 'localBoo
       case 'legado':
         loaded[kind] = await import('./source-bundle-legado')
         break
-      case 'localBook':
-        loaded[kind] = await import('./local-book-api')
-        break
     }
     return loaded[kind]
   }
   switch (kind) {
     case 'search':
-      // @ts-ignore -- 构建产物是 .mjs（esbuild code splitting），tsconfig 只解析 .ts
-      loaded[kind] = await import('./source-bundle-search.mjs')
+      loaded[kind] = require('./source-bundle-search.js')
       break
     case 'reader':
-      // @ts-ignore -- 构建产物是 .mjs（esbuild code splitting），tsconfig 只解析 .ts
-      loaded[kind] = await import('./source-bundle-reader.mjs')
+      loaded[kind] = require('./source-bundle-reader.js')
       break
     case 'http':
-      // @ts-ignore -- 构建产物是 .mjs（esbuild code splitting），tsconfig 只解析 .ts
-      loaded[kind] = await import('./source-bundle-http.mjs')
+      loaded[kind] = require('./source-bundle-http.js')
       break
     case 'legado':
-      // @ts-ignore -- 构建产物是 .mjs（esbuild code splitting），tsconfig 只解析 .ts
-      loaded[kind] = await import('./source-bundle-legado.mjs')
-      break
-    case 'localBook':
-      // @ts-ignore -- 构建产物是 .mjs（esbuild code splitting），tsconfig 只解析 .ts
-      loaded[kind] = await import('./local-book-api.mjs')
+      loaded[kind] = require('./source-bundle-legado.js')
       break
   }
   return loaded[kind]
@@ -102,8 +91,4 @@ export function clearMenuCache(): void {
   } catch {
     /* ignore */
   }
-}
-
-export async function parseLocalBook(...args: any[]): Promise<any> {
-  return (await loadMod('localBook')).parseLocalBook(...args)
 }

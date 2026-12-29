@@ -5,9 +5,9 @@ import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { isSourceScriptAllowed } from '../src/shared/sourceScripts'
+import { parseLocalBook } from './local-book-api.js'
 import {
   searchOnline as searchOnlineImpl,
-  parseLocalBook as parseLocalBookImpl,
   fetchOnlineInfo as fetchOnlineInfoImpl,
   clearMenuCache as clearMenuCacheImpl,
   fetchOnlineChapter as fetchOnlineChapterImpl,
@@ -112,7 +112,7 @@ if (!preloadGlobal.__moyuPreloadHandlersInstalled) {
 let api: any
 try {
   api = {
-    parseLocalBook: (p: string) => parseLocalBookImpl(p),
+    parseLocalBook: (p: string) => parseLocalBook(p),
     fileExists: (p: string) => existsSync(p),
     getFileMd5: async (p: string) =>
       existsSync(p) ? createHash('md5').update(readFileSync(p)).digest('hex') : null,
