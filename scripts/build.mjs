@@ -18,7 +18,11 @@ const node = { bundle: true, platform: 'node', format: 'cjs', target: 'node18', 
 // preload 只保留文件读写 / 窗口 / TTS 的最小封装；在线书源引擎是独立 bundle（dist/source-api.js）
 await esbuild.build({ ...node, external: ['electron', './source-api.js', './local-book-api.js'], entryPoints: [p('node/preload.ts')], outfile: p('dist/preload.js') })
 await esbuild.build({ ...node, entryPoints: [p('node/local-book-api.ts')], outfile: p('dist/local-book-api.js') })
-await esbuild.build({ ...node, entryPoints: [p('node/source-api.ts')], outfile: p('dist/source-api.js') })
+await esbuild.build({ ...node, external: ['electron', './source-bundle-*'], entryPoints: [p('node/source-api.ts')], outfile: p('dist/source-api.js') })
+await esbuild.build({ ...node, entryPoints: [p('node/source-bundle-search.ts')], outfile: p('dist/source-bundle-search.js') })
+await esbuild.build({ ...node, entryPoints: [p('node/source-bundle-reader.ts')], outfile: p('dist/source-bundle-reader.js') })
+await esbuild.build({ ...node, entryPoints: [p('node/source-bundle-http.ts')], outfile: p('dist/source-bundle-http.js') })
+await esbuild.build({ ...node, entryPoints: [p('node/source-bundle-legado.ts')], outfile: p('dist/source-bundle-legado.js') })
 await esbuild.build({ ...node, entryPoints: [p('node/reader-preload.ts')], outfile: p('dist/reader-preload.js') })
 for (const f of ['plugin.json', 'index.html', 'reader.html']) if (existsSync(p(f))) cpSync(p(f), p('dist', f))
 if (existsSync(p('public'))) cpSync(p('public'), dist, { recursive: true })
@@ -30,4 +34,5 @@ writeFileSync(p('dist', 'package.json'), JSON.stringify({ type: 'commonjs' }) + 
 const distPkg = JSON.parse(readFileSync(p('dist', 'package.json'), 'utf8'))
 if (distPkg.type !== 'commonjs') throw new Error('dist/package.json 必须声明 type: "commonjs"（uTools preload 需要 CJS）')
 console.log('build done')
+
 

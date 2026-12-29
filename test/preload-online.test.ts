@@ -100,10 +100,11 @@ describe('window.api: 在线阅读 bridge', () => {
     expect(await api.getImageData('https://x/img.png')).toBeNull()
   })
 
-  it('clearMenuCache forwards to node/source/index.clearMenuCache', async () => {
+  it('clearMenuCache clears the shared global menu memo (dispatcher does not import the whole reader bundle)', async () => {
+    ;(globalThis as any).__moyuMenuMemo = new Map<string, unknown>([['x', []]])
     const api = await loadApi()
     api.clearMenuCache()
-    expect(mocks.clearMenuCache).toHaveBeenCalledTimes(1)
+    expect((globalThis as any).__moyuMenuMemo.size).toBe(0)
   })
 
   it('writeFile writes utf8 text to disk (exportTxt uses it)', async () => {

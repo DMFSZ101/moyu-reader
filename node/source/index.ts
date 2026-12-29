@@ -31,7 +31,7 @@ export interface OnlineInfoBook extends ChapterBook {
 }
 
 /** 内存里的最近一次目录（clearMenuCache 清空；只给 needMenu=false 的重复调用复用）。 */
-const menuMemo = new Map<string, ChapterItem[]>()
+const menuMemo: Map<string, ChapterItem[]> = ((globalThis as any).__moyuMenuMemo ||= new Map())
 
 function memoKey(book: MenuBook): string {
   return `${book?.book_id ?? ''}::${book?.path ?? ''}`
