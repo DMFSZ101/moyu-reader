@@ -1,5 +1,6 @@
 // 本地 txt 解析：编码探测（jschardet + iconv-lite，gbk 兜底）+ 空行归一 + 章节切分。
-import { iconv, jschardet } from '../source-deps'
+import iconv from 'iconv-lite'
+import jschardet from 'jschardet'
 
 // 章节切分在 src/shared/chapterSplit.ts（主窗口渲染层也要用，不能牵进 iconv 等 Node 依赖）。
 import { splitChapters } from '../../src/shared/chapterSplit'

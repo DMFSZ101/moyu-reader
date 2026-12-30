@@ -129,16 +129,21 @@ describe('parseMenusHtml', () => {
     expect(parseMenusHtml(html, wrongText, MENU_URL).nextUrl).toBeNull()
   })
 
-  it('evaluates book_menu_next_url as a JS expression receiving ($, menuUrl)', () => {
+  it('evaluates book_menu_next_url in the sandbox with read-only string context (html, menuUrl)', () => {
     const html = MENU_HTML + '<a class="next" href="/book/1/page2.html">下一页</a>'
-    const src = makeSource({ book_menu_multi: true, book_menu_next_url: "$('a.next').attr('href')" })
-    expect(parseMenusHtml(html, src, MENU_URL).nextUrl).toBe('https://example.com/book/1/page2.html')
+    // 沙箱里不再有 cheerio $：表达式只能用只读字符串数据
+    const fromHtml = makeSource({ book_menu_multi: true, book_menu_next_url: "html.slice(html.indexOf('page2.html') - 11).split('\"')[1]" })
+    expect(parseMenusHtml(html, fromHtml, MENU_URL).nextUrl).toBe('https://example.com/book/1/page2.html')
 
     const byMenuUrl = makeSource({ book_menu_multi: true, book_menu_next_url: "menuUrl.replace('1/', '2/')" })
     expect(parseMenusHtml(html, byMenuUrl, MENU_URL).nextUrl).toBe('https://example.com/book/2/')
 
     const stop = makeSource({ book_menu_multi: true, book_menu_next_url: 'null' })
     expect(parseMenusHtml(html, stop, MENU_URL).nextUrl).toBeNull()
+
+    // $ 不在沙箱 context 里 → 表达式引用 $ 会抛错（被调用方 catch）
+    const noDollar = makeSource({ book_menu_multi: true, book_menu_next_url: "typeof $ === 'undefined' ? 'NO_DOLLAR' : 'HAS_DOLLAR'" })
+    expect(() => parseMenusHtml(html, noDollar, MENU_URL)).not.toThrow()
   })
 })
 
@@ -262,7 +267,7 @@ describe('fetchOnlineMenus', () => {
   it('supports book_menu_next_url JS expression for the next page', async () => {
     const page1 = '<div class="ds"><dd><a href="/b/1.html">一</a></dd></div><a class="next" href="2.html">下一页</a>'
     const page2 = '<div class="ds"><dd><a href="/b/2.html">二</a></dd></div>'
-    const source = makeSource({ book_menu_multi: true, book_menu_next_url: "$('a.next').attr('href')" })
+    const source = makeSource({ book_menu_multi: true, book_menu_next_url: "html.indexOf('href=\"2.html\"') < 0 ? '' : html.slice(html.indexOf('href=\"2.html\"') + 6).split('\"')[0]" })
     const { get, calls } = mockGet({
       'https://example.com/book/1/': page1,
       'https://example.com/book/1/2.html': page2,

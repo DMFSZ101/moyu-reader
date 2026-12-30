@@ -7,6 +7,7 @@
 //   reader/<id>/batch-cache/<index> → JSON BatchCacheEntry { index, title, content }
 // 每章一条的好处：中途取消/失败时已完成的章节仍保留，不必每章把整本 JSON 重新序列化一遍。
 import type { Book, ChapterItem } from '../shared/types'
+import { buildExportText, type ExportChapterPart } from '../shared/exportText'
 import { getLegadoConfig } from './legadoSync'
 import { fetchLegadoChapter } from './readerLegado'
 import { getChapters } from './chapters'
@@ -282,23 +283,8 @@ export async function addBatchCacheTask(
 
 /* ----------------------------- 导出 TXT ----------------------------- */
 
-export interface ExportChapterPart {
-  title?: string
-  content?: string
-}
-
-/** 把章节拼成整本 txt：每章「标题\n正文」，章与章之间空一行。 */
-export function buildExportText(parts: ExportChapterPart[]): string {
-  const blocks: string[] = []
-  for (const part of parts || []) {
-    const title = String(part?.title ?? '').trim()
-    const content = String(part?.content ?? '')
-    const hasContent = content.trim().length > 0
-    if (!title && !hasContent) continue
-    blocks.push(title && hasContent ? `${title}\n${content}` : title || content)
-  }
-  return blocks.join('\n\n')
-}
+export { buildExportText }
+export type { ExportChapterPart } from '../shared/exportText'
 
 /** 去掉 Windows 文件名非法字符 / 首尾空白和点；空名兜底「未命名」，最长 80 字。 */
 export function sanitizeFileName(name: string): string {
@@ -415,7 +401,18 @@ export async function exportTxt(book: Book, options: ExportTxtOptions = {}): Pro
       }
     }
 
-    const text = buildExportText(parts)
+    // 审核建议 4：整本拼接在 worker_threads 里做（不阻塞渲染线程）；preload 没有该方法时回退主线程
+    let text = ''
+    try {
+      const api = (window as any).api
+      if (typeof api?.buildExportText === 'function') {
+        text = String(await api.buildExportText(parts))
+      } else {
+        text = buildExportText(parts)
+      }
+    } catch {
+      text = buildExportText(parts)
+    }
     result.chars = text.length
     if (!text) {
       result.error = '未获取到可导出的章节内容'

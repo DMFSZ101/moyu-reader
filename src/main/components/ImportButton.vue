@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onMounted, onUnmounted, ref } from 'vue'
 import { importPickedLocalBooks, getLastImportErrors, getLastImportSkipped } from '../importer'
 import { IMPORT_EMPTY_MESSAGE, formatImportError } from '../importError'
 
@@ -11,6 +11,15 @@ const emit = defineEmits<{ (e: 'imported', count: number): void }>()
 const busy = ref(false)
 /** 可见的导入错误（原来只有 console.error，uTools 里根本看不到） */
 const importError = ref('')
+/** 解析进度（preload 在 worker 解析时派发 moyu:local-book-progress） */
+const parseProgress = ref<{ done: number; total: number } | null>(null)
+
+function onLocalBookProgress(e: Event): void {
+  const d = (e as CustomEvent).detail
+  if (d && d.phase === 'parse' && busy.value) parseProgress.value = { done: Number(d.done) || 0, total: Number(d.total) || 1 }
+}
+onMounted(() => window.addEventListener('moyu:local-book-progress', onLocalBookProgress))
+onUnmounted(() => window.removeEventListener('moyu:local-book-progress', onLocalBookProgress))
 
 /** 0 本成功时把逐文件错误写到 os.tmpdir() 的固定日志（渲染层只传文本，文件名由 preload 固定） */
 function writeImportErrorLog(paths: string[], details: string[]): void {
@@ -71,6 +80,7 @@ async function pickLocalBooks() {
     importError.value = formatImportError(e)
   } finally {
     busy.value = false
+    parseProgress.value = null
   }
 }
 </script>
@@ -80,6 +90,7 @@ async function pickLocalBooks() {
     <button type="button" v-bind="$attrs" :disabled="busy" @click="pickLocalBooks">
       <slot />
     </button>
+    <span v-if="parseProgress && busy" class="import-progress" role="status">正在解析 {{ parseProgress.done }} / {{ parseProgress.total }}</span>
     <span v-if="importError" class="import-error" role="alert">{{ importError }}</span>
   </span>
 </template>

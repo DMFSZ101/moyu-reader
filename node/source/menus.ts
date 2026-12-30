@@ -6,7 +6,7 @@
 //      API 目录（source_type:'2' + book_menu 含 key$$/index$$ → item_id/item_name/item_url）、
 //      HTML 多页目录（book_menu_multi：book_menu_next_url 的 JS 表达式或 book_menu_multi_node，最多 20 页，按 url 去重）。
 // 不覆盖：menu_pagination（分页 API 目录）与 menu_native（无头浏览器）—— 后续任务再说。
-import { cheerio } from '../source-deps'
+import * as cheerio from 'cheerio'
 import type { BookSource } from '../../src/shared/source-types'
 import type { ChapterItem } from '../../src/shared/types'
 import { absUrl } from './search'
@@ -130,13 +130,14 @@ export function parseMenusApi(jsonText: string, source: BookSource, opts: MenuPa
 
 /**
  * 从当前页 HTML 里算「下一页目录」地址（原版 appendHtmlMenuPages 的取地址部分）：
- * - 有 book_menu_next_url（!== undefined）：`new Function('$','menuUrl', '"use strict"; return (' + expr + ')')($, menuUrl)`；
+ * - 有 book_menu_next_url（!== undefined）：在 vm 沙箱里求值，只注入**只读数据** { html, menuUrl }
+ *   （不再把 cheerio 的 $ 函数对象传进沙箱 —— 沙箱可访问的宿主能力收敛为纯字符串）；
  *   返回 '' / null / undefined 表示没有下一页（正常停止）；返回非字符串 → 抛错（原版「必须返回 URL 字符串」）。
  * - 否则有 book_menu_multi_node：取该节点的 href（book_menu_multi_node_text 有值时须等于其 text().trim()），
  *   节点不存在 / 文本不符 / 没 href → null（停止）。
  * - 没有 book_menu_multi → null。
  */
-function computeNextMenuUrl($: cheerio.CheerioAPI, source: BookSource, menuUrl: string): string | null {
+function computeNextMenuUrl(html: string, source: BookSource, menuUrl: string): string | null {
   if (!source?.book_menu_multi) return null
 
   if (source.book_menu_next_url !== undefined) {
@@ -144,7 +145,7 @@ function computeNextMenuUrl($: cheerio.CheerioAPI, source: BookSource, menuUrl: 
     if (typeof expression !== 'string' || !expression.trim()) {
       throw new Error('book_menu_next_url 必须是非空的 JS 表达式')
     }
-    const nextHref = runSandboxExpression(expression, { $, menuUrl })
+    const nextHref = runSandboxExpression(expression, Object.freeze({ html: String(html ?? ''), menuUrl }))
     if (nextHref === '' || nextHref === null || nextHref === undefined) return null
     if (typeof nextHref !== 'string' || !nextHref.trim()) {
       throw new Error('book_menu_next_url 必须返回 URL 字符串、空字符串或 null')
@@ -155,6 +156,7 @@ function computeNextMenuUrl($: cheerio.CheerioAPI, source: BookSource, menuUrl: 
   }
 
   if (source.book_menu_multi_node) {
+    const $ = cheerio.load(String(html ?? ''))
     const nextBtn = $(source.book_menu_multi_node)
     if (
       !nextBtn.length ||
@@ -230,7 +232,7 @@ export function parseMenusHtml(
     menus.push(buildChapterItem(name, url, offset + menus.length, opts.progress))
   }
 
-  return { menus, nextUrl: computeNextMenuUrl($, source, pageUrl) }
+  return { menus, nextUrl: computeNextMenuUrl(html, source, pageUrl) }
 }
 
 /** 按 url 去重（保留首次出现），并把 index 重新顺序编号。 */
@@ -316,6 +318,7 @@ export async function fetchOnlineMenus(book: MenuBook, deps: MenuDeps = {}): Pro
   }
 
   const getMenus = async (menuUrl: string): Promise<ChapterItem[] | null> => {
+
     if (source.book_menu_multi) {
       const key = pageKey(menuUrl)
       if (visited.has(key) || visited.size >= MAX_MENU_PAGES) return null

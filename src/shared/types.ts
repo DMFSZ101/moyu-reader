@@ -205,6 +205,8 @@ export interface PreloadApi {
   pickExportDirectory(): Promise<string | null>
   /** 写入上一步选中的导出目录（只接受单个文件名，不能带路径分隔符 / ..） */
   saveTextFileInExportDir(fileName: string, text: string): Promise<{ ok: boolean; path: string; error: string }>
+  /** 导出 TXT：在 worker_threads 里拼整本文本（不阻塞渲染），返回拼好的字符串 */
+  buildExportText(parts: { title?: string; content?: string }[]): Promise<string>
   /** 写固定文件名的导入诊断日志到 os.tmpdir()（不接受调用方传入文件名/路径） */
   writeImportErrorLog(text: string): boolean
 

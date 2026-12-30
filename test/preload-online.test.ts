@@ -281,3 +281,30 @@ describe('window.api: 书源网络能力（仅书源用途）', () => {
     expect(res.sources).toEqual([])
   })
 })
+
+describe('window.api: 本地书解析走 worker_threads（不阻塞主线程）', () => {
+  it('pickLocalBooks resolves a picked txt file (worker path in dist, main-thread fallback in vitest)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'moyu-pick-worker-'))
+    try {
+      const file = join(dir, 'big.txt')
+      writeFileSync(file, '第一章\n' + '正文'.repeat(500), 'utf8')
+      utoolsMock.showOpenDialog.mockReturnValue([file])
+      const api = await loadApi()
+      const picked = await api.pickLocalBooks()
+      expect(picked.ok).toBe(true)
+      expect(picked.files[0].result.ok).toBe(true)
+      expect(String((picked.files[0].result as any).text)).toContain('第一章')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('buildExportText concatenates chapters (worker path in dist)', async () => {
+    const api = await loadApi()
+    const text = await api.buildExportText([
+      { title: '第一章', content: '正文一' },
+      { title: '第二章', content: '正文二' },
+    ])
+    expect(text).toBe('第一章\n正文一\n\n第二章\n正文二')
+  })
+})

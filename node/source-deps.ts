@@ -1,5 +1,6 @@
-// CJS 共享依赖 chunk：由 esbuild 打成 dist/source-deps.js，所有 source-bundle / local-book-api 共用
-// （Node 的 require 缓存保证只解析/实例化一次——替代上次失败的 ESM code splitting）
+// 依赖门面：只做 re-export，不再把 cheerio / iconv-lite / jschardet / adm-zip / js-mobi 打进 bundle。
+// 发行包 dist/node_modules 里提交完整依赖（uTools 审核要求：用了 node_modules 就整包提交），
+// 运行时由 Node 的 require 缓存共享同一份模块实例 —— 既不重复打包，也不需要 ESM code splitting。
 import * as cheerio from 'cheerio'
 import iconv from 'iconv-lite'
 import jschardet from 'jschardet'

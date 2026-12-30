@@ -8,7 +8,7 @@
 //      chapter_content_type:'2'（取 chapter_content 元素的属性 URL 再请求）、
 //      multi_page（next_btn/next_val，含 **pageTag** 页码计数）、API 源正文（key$$/index$$）。
 // 不覆盖：content_native（无头浏览器）、special_content/special_selector（伪类）、晋江字体表。
-import { cheerio } from '../source-deps'
+import * as cheerio from 'cheerio'
 import type { BookSource } from '../../src/shared/source-types'
 import type { ChapterItem } from '../../src/shared/types'
 import { absUrl } from './search'

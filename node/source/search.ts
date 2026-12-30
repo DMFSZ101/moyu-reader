@@ -2,7 +2,8 @@
 // 语义来源：moyu-reader-re/analysis/report-online.md §1.4
 // （原版 preload 的 findBookOnline / parseSearchResult HTML 分支，preload:2315-2354 / 2672-2799）。
 // 纯函数、无网络：后续 Task 3 会在这个文件上补 API 源（key$$ / index$$）分支。
-import { cheerio, iconv } from '../source-deps'
+import * as cheerio from 'cheerio'
+import iconv from 'iconv-lite'
 import type { BookSource, SearchResultItem, SearchResultRule } from '../../src/shared/source-types'
 import { filterContent, getResultByRule, getUrlDealJs } from './rules'
 import { httpGet, type HttpGetOptions, type HttpResponse } from './http'

@@ -5,7 +5,8 @@
 import { request as httpRequest, type RequestOptions } from 'node:http'
 import { request as httpsRequest } from 'node:https'
 import { brotliDecompressSync, gunzipSync, inflateSync } from 'node:zlib'
-import { iconv, jschardet } from '../source-deps'
+import iconv from 'iconv-lite'
+import jschardet from 'jschardet'
 import { assertPublicHttpUrl } from './netGuard'
 
 export interface HttpGetOptions {

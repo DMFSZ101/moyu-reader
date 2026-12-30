@@ -13,6 +13,7 @@ import { createHash } from 'node:crypto'
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
+import { Worker } from 'node:worker_threads'
 import { isSourceScriptAllowed } from '../src/shared/sourceScripts'
 import {
   searchOnline as searchOnlineImpl,
@@ -219,6 +220,16 @@ function installPluginEnterCapture(attempt = 0): void {
 // ---------------------------------------------------------------------------
 // 文件能力（全部限制在用户通过对话框选中的文件 / 目录内）
 // ---------------------------------------------------------------------------
+/** 解析/导出进度：通过 DOM 事件 moyu:local-book-progress 通知渲染层（无 DOM 时静默） */
+function emitLocalBookProgress(detail: { phase: 'parse' | 'export'; done: number; total: number; path?: string }): void {
+  try {
+    const w = (globalThis as any).window
+    if (w && typeof w.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+      w.dispatchEvent(new CustomEvent('moyu:local-book-progress', { detail }))
+    }
+  } catch {}
+}
+
 function md5OfFile(p: string): string | null {
   try {
     return createHash('md5').update(readFileSync(p)).digest('hex')
@@ -227,12 +238,61 @@ function md5OfFile(p: string): string | null {
   }
 }
 
+/**
+ * 在 worker_threads 里跑本地书解析 / 导出文本拼接（不阻塞主线程）。
+ * worker 文件：dist/local-book-worker.js（与 preload.js 同目录）；失败时回退到主线程同步实现。
+ */
+function runLocalBookWorker<T>(request: { kind: 'parse'; path: string } | { kind: 'exportText'; parts: any[] }): Promise<T> {
+  return new Promise<T>((resolvePromise, rejectPromise) => {
+    let worker: Worker
+    try {
+      worker = new Worker(join(__dirname, 'local-book-worker.js'), { workerData: request })
+    } catch (e) {
+      rejectPromise(e)
+      return
+    }
+    let settled = false
+    const finish = (fn: () => void) => {
+      if (settled) return
+      settled = true
+      try { void worker.terminate() } catch {}
+      fn()
+    }
+    worker.once('message', (msg: any) => {
+      finish(() => {
+        if (msg && msg.ok) resolvePromise(msg as T)
+        else rejectPromise(new Error(String(msg?.error || '本地书 worker 失败')))
+      })
+    })
+    worker.once('error', (err: any) => finish(() => rejectPromise(err)))
+    worker.once('exit', (code: number) => {
+      if (!settled) finish(() => rejectPromise(new Error('本地书 worker 提前退出: ' + code)))
+    })
+  })
+}
+
+/**
+ * 解析本地书（优先 worker_threads；worker 不可用时回退主线程 parseLocalBookImpl）。
+ * 解析期间通过 progress 回调上报进度（preload 写 DOM 事件，渲染层可显示进度）。
+ */
+async function parseLocalBookWithWorker(p: string): Promise<LocalParseResult> {
+  try {
+    const res: any = await runLocalBookWorker({ kind: 'parse', path: p })
+    if (res && res.result) return res.result as LocalParseResult
+  } catch {
+    // worker 不可用（如 dist 缺 local-book-worker.js）→ 回退主线程
+  }
+  return await parseLocalBookImpl(p)
+}
+
 type ParseWithMd5 = LocalParseResult & { md5?: string | null }
 
 async function parseAllowedFile(p: string): Promise<ParseWithMd5> {
   let parsed: LocalParseResult
   try {
-    parsed = await parseLocalBookImpl(p)
+    emitLocalBookProgress({ phase: 'parse', done: 0, total: 1, path: p })
+    parsed = await parseLocalBookWithWorker(p)
+    emitLocalBookProgress({ phase: 'parse', done: 1, total: 1, path: p })
   } catch (e) {
     parsed = { ok: false, error: preloadErrorMessage(e) }
   }
@@ -293,6 +353,27 @@ function sanitizeDefaultName(name: unknown, kind: 'txt' | 'json'): string {
   if (kind === 'txt' && !/\.txt$/i.test(n)) n += '.txt'
   if (kind === 'json' && !/\.json$/i.test(n)) n += '.json'
   return n
+}
+
+/**
+ * 导出 TXT 文本拼接：大段文本用 worker 拼（不阻塞主线程），失败回退主线程实现。
+ */
+async function buildExportTextInWorker(parts: any[]): Promise<string> {
+  try {
+    const res: any = await runLocalBookWorker({ kind: 'exportText', parts: Array.isArray(parts) ? parts : [] })
+    if (res && typeof res.text === 'string') return res.text
+  } catch {
+    // worker 不可用 → 回退主线程
+  }
+  const blocks: string[] = []
+  for (const part of parts || []) {
+    const title = String(part?.title ?? '').trim()
+    const content = String(part?.content ?? '')
+    const hasContent = content.trim().length > 0
+    if (!title && !hasContent) continue
+    blocks.push(title && hasContent ? `${title}\n${content}` : title || content)
+  }
+  return blocks.join('\n\n')
 }
 
 export interface SaveTextResult {
@@ -516,6 +597,8 @@ try {
     pickExportDirectory,
     /** 把文本写入上一步选中的导出目录（单个文件名） */
     saveTextFileInExportDir,
+    /** 导出 TXT：在 worker 里拼整本文本（不阻塞渲染）；返回拼好的字符串 */
+    buildExportText: (parts: any[]) => buildExportTextInWorker(parts),
     /** 写固定文件名的导入诊断日志（os.tmpdir()/moyu-reader-v2-import-error.log） */
     writeImportErrorLog,
     /** 在线搜书：跨书源 buildSearchUrl → httpGet → parseSearchResult（node/source/search.searchOnline） */

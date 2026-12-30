@@ -1,5 +1,6 @@
 // 本地 epub 解析：adm-zip 读 META-INF/container.xml → OPF → manifest/spine → 逐章正文 + 章节 startIndex + 封面。
-import { AdmZip, cheerio } from '../source-deps'
+import AdmZip from 'adm-zip'
+import * as cheerio from 'cheerio'
 import type { LocalParseResult } from '../../src/shared/types'
 
 type EpubOk = Extract<LocalParseResult, { ok: true; format: 'epub' }>
