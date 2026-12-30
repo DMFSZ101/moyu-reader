@@ -86,7 +86,13 @@ if (existsSync(p('node_modules'))) {
   mkdirSync(p('dist', 'node_modules'), { recursive: true })
   for (const m of RUNTIME_DEPS) {
     const src = p('node_modules', m)
-    if (existsSync(src)) cpSync(src, p('dist', 'node_modules', m), { recursive: true })
+    if (existsSync(src)) {
+      cpSync(src, p('dist', 'node_modules', m), {
+        recursive: true,
+        // 发行包卫生：不带 source map / 类型声明
+        filter: (f) => !f.endsWith('.map') && !/\.d\.[cm]?ts$/.test(f),
+      })
+    }
   }
 }
 
