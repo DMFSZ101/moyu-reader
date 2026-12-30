@@ -1,4 +1,4 @@
-﻿import esbuild from 'esbuild'
+import esbuild from 'esbuild'
 import { cpSync, mkdirSync, rmSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -37,7 +37,7 @@ await esbuild.build({ ...node, plugins: [externalSourceDeps], entryPoints: [p('n
 await esbuild.build({ ...node, plugins: [externalSourceDeps], entryPoints: [p('node/source-bundle-http.ts')], outfile: p('dist/source-bundle-http.js') })
 await esbuild.build({ ...node, plugins: [externalSourceDeps], entryPoints: [p('node/source-bundle-legado.ts')], outfile: p('dist/source-bundle-legado.js') })
 await esbuild.build({ ...node, entryPoints: [p('node/reader-preload.ts')], outfile: p('dist/reader-preload.js') })
-for (const f of ['plugin.json', 'index.html', 'reader.html', 'BUILD-PROVENANCE.md']) if (existsSync(p(f))) cpSync(p(f), p('dist', f))
+for (const f of ['plugin.json', 'index.html', 'reader.html']) if (existsSync(p(f))) cpSync(p(f), p('dist', f))
 if (existsSync(p('public'))) cpSync(p('public'), dist, { recursive: true })
 
 // uTools 的 preload.js 以 CommonJS 方式加载。项目根 package.json 是 "type": "module"，
@@ -47,5 +47,4 @@ writeFileSync(p('dist', 'package.json'), JSON.stringify({ type: 'commonjs' }) + 
 const distPkg = JSON.parse(readFileSync(p('dist', 'package.json'), 'utf8'))
 if (distPkg.type !== 'commonjs') throw new Error('dist/package.json 必须声明 type: "commonjs"（uTools preload 需要 CJS）')
 console.log('build done')
-
 

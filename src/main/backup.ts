@@ -406,10 +406,10 @@ export function getBackupOverview(): BackupOverview {
 }
 
 /**
- * 导出备份：collectBackup → JSON → utools.showSaveDialog 选路径 → window.api.writeFile。
- * options.savePath 可跳过弹窗（测试/自动化用）。
+ * 导出备份：collectBackup → JSON → window.api.saveTextFile
+ * （保存对话框由 preload 自己弹并写入，渲染层不接触目标路径）。
  */
-export async function exportBackup(options: { savePath?: string; now?: Date } = {}): Promise<ExportBackupResult> {
+export async function exportBackup(options: { now?: Date } = {}): Promise<ExportBackupResult> {
   const empty: ExportBackupResult = {
     ok: false,
     canceled: false,
@@ -427,41 +427,30 @@ export async function exportBackup(options: { savePath?: string; now?: Date } = 
   }
   const text = JSON.stringify(backup)
 
-  let savePath = options.savePath || ''
-  if (!savePath) {
-    try {
-      const dialog = utoolsAny()?.showSaveDialog
-      if (typeof dialog !== 'function') return { ...empty, error: '当前环境不支持保存对话框' }
-      let picked: unknown = dialog.call(utoolsAny(), {
-        title: '导出数据备份',
-        defaultPath: backupFileName(options.now ?? new Date()),
-        filters: [{ name: 'JSON 备份文件', extensions: ['json'] }],
-      })
-      if (picked && typeof (picked as any).then === 'function') picked = await (picked as Promise<unknown>)
-      savePath = typeof picked === 'string' ? picked : ''
-    } catch (e: any) {
-      return { ...empty, error: '选择保存路径失败：' + String(e?.message || e) }
-    }
-  }
-  if (!savePath) return { ...empty, canceled: true }
-
-  let ok = false
   try {
-    const writeFile = (globalThis as any).window?.api?.writeFile
-    if (typeof writeFile === 'function') ok = !!writeFile(savePath, text)
+    const saveTextFile = (globalThis as any).window?.api?.saveTextFile
+    if (typeof saveTextFile !== 'function') return { ...empty, error: '当前环境不支持保存文件' }
+    const res = await saveTextFile(text, {
+      title: '导出数据备份',
+      defaultName: backupFileName(options.now ?? new Date()),
+      kind: 'json',
+    })
+    if (res && res.canceled) return { ...empty, canceled: true }
+    if (!res || !res.ok) {
+      return { ...empty, error: String(res?.error || '写入备份文件失败'), path: String(res?.path || '') }
+    }
+    const savePath = String(res.path || '')
+    return {
+      ok: true,
+      canceled: false,
+      path: savePath,
+      error: '',
+      docCount: backup.meta.docCount,
+      attachmentCount: backup.meta.attachmentCount,
+      bytes: new TextEncoder().encode(text).length,
+    }
   } catch (e: any) {
     return { ...empty, error: '写入备份文件失败：' + String(e?.message || e) }
-  }
-  if (!ok) return { ...empty, error: '写入备份文件失败', path: savePath }
-
-  return {
-    ok: true,
-    canceled: false,
-    path: savePath,
-    error: '',
-    docCount: backup.meta.docCount,
-    attachmentCount: backup.meta.attachmentCount,
-    bytes: new TextEncoder().encode(text).length,
   }
 }
 

@@ -89,14 +89,27 @@ export function handlePluginEnter(action: unknown): void {
   }
 }
 
+/** DOM 事件（由 preload 在捕获 uTools onPluginEnter 后转发；renderer 不再注册 utools.onPluginEnter） */
+function onPluginEnterEvent(e: Event): void {
+  handlePluginEnter((e as CustomEvent).detail)
+}
+
 /** 注册 uTools 插件进入/退出事件（只注册一次）。 */
 export function installPluginEvents(): void {
   if (installed) return
   try {
-    const u = (window as any).utools
-    if (!u || typeof u.onPluginEnter !== 'function') return
-    u.onPluginEnter((action: unknown) => handlePluginEnter(action))
-    u.onPluginOut?.(() => {
+    const w = window as any
+    const u = w.utools
+    if (typeof w.addEventListener === 'function') {
+      // 审核整改：uTools 的 onPluginEnter 只能保存一个回调，由 preload 统一注册并做文件路径白名单；
+      // 这里只监听 preload 转发的 DOM 事件，不覆盖 preload 的注册。
+      w.addEventListener('moyu:plugin-enter', onPluginEnterEvent)
+    } else {
+      // 非浏览器环境（单测）兜底：直接注册回调
+      if (!u || typeof u.onPluginEnter !== 'function') return
+      u.onPluginEnter((action: unknown) => handlePluginEnter(action))
+    }
+    u?.onPluginOut?.(() => {
       /* 插件转后台：保持阅读器窗口存活（与原版行为一致）；在线目录检查周期翻倍 */
       setAutoUpdatePaused(true)
     })

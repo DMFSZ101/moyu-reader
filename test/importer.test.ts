@@ -10,7 +10,6 @@ const attachments = new Map<string, { data: any; type: string }>()
 const parseLocalBook = vi.fn(
   async (_p: string): Promise<LocalParseResult> => ({ ok: false, error: 'not stubbed' }),
 )
-const getFileMd5 = vi.fn(async (_p: string): Promise<string | null> => 'md5-abc')
 const splitTextToChunks = vi.fn((text: string) => [text])
 const postAttachment = vi.fn((k: string, data: any, type: string): any => {
   attachments.set(k, { data, type })
@@ -18,7 +17,7 @@ const postAttachment = vi.fn((k: string, data: any, type: string): any => {
 })
 
 ;(globalThis as any).window = {
-  api: { parseLocalBook, getFileMd5, splitTextToChunks },
+  api: { parseLocalBook, splitTextToChunks },
   utools: {
     dbStorage: {
       getItem: (k: string) => storage.get(k),
@@ -43,8 +42,6 @@ beforeEach(() => {
   attachments.clear()
   resetIssuedIdsForTests()
   parseLocalBook.mockReset()
-  getFileMd5.mockReset()
-  getFileMd5.mockResolvedValue('md5-abc')
   splitTextToChunks.mockReset()
   splitTextToChunks.mockImplementation((text: string) => [text])
   postAttachment.mockReset()
@@ -61,7 +58,7 @@ afterEach(() => {
 describe('importLocalPaths', () => {
   it('imports a txt book: parses, writes chunks, saves Book with textLength', async () => {
     const text = '你好，世界'
-    parseLocalBook.mockResolvedValue({ ok: true, format: 'txt', text })
+    parseLocalBook.mockResolvedValue({ ok: true, format: 'txt', text, md5: 'md5-abc' })
 
     const added = await importLocalPaths(['C:\\books\\demo.txt'])
 
@@ -91,7 +88,7 @@ describe('importLocalPaths', () => {
 
   it('passes text chunks to postAttachment as Uint8Array of UTF-8 bytes (not a string)', async () => {
     const text = '你好，世界 😀'
-    parseLocalBook.mockResolvedValue({ ok: true, format: 'txt', text })
+    parseLocalBook.mockResolvedValue({ ok: true, format: 'txt', text, md5: 'md5-abc' })
 
     const [book] = await importLocalPaths(['C:\\books\\utf8.txt'])
 
@@ -121,6 +118,7 @@ describe('importLocalPaths', () => {
     const cover = [0x89, 0x50, 0x4e, 0x47]
     parseLocalBook.mockResolvedValue({
       ok: true,
+      md5: 'md5-abc',
       format: 'epub',
       text: '第一章正文第二章正文',
       chapters: [
@@ -147,7 +145,7 @@ describe('importLocalPaths', () => {
 
   it('imports a cover when the Node Buffer global is undefined (uTools renderer has none)', async () => {
     const cover = [0x89, 0x50, 0x4e, 0x47]
-    parseLocalBook.mockResolvedValue({ ok: true, format: 'mobi', text: '正文', cover })
+    parseLocalBook.mockResolvedValue({ ok: true, format: 'mobi', text: '正文', cover, md5: 'md5-abc' })
 
     const saved = (globalThis as any).Buffer
     try {
@@ -189,6 +187,7 @@ describe('importLocalPaths', () => {
     const cover = [0x89, 0x50]
     parseLocalBook.mockResolvedValue({
       ok: true,
+      md5: 'md5-abc',
       format: 'epub',
       text: '正文',
       chapters: [{ title: '第一章', index: 0 }],

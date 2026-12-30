@@ -266,25 +266,18 @@ async function exportBookList(): Promise<void> {
   for (const b of rows) {
     lines.push(`${b.name}\t${b.author || ''}\t${b.kind || ''}\t${getBookProgress(b).percent}%`)
   }
-  let savePath = ''
+  let ok = false
   try {
-    let picked: unknown = window.utools?.showSaveDialog?.({
+    // 审核整改：保存对话框与写文件都由 preload 完成（渲染层只传文本与默认文件名）
+    const res = await (window as any).api?.saveTextFile?.(lines.join('\n'), {
       title: '导出书单',
-      defaultPath: '墨玉书单.txt',
-      filters: [{ name: '文本文件', extensions: ['txt'] }],
+      defaultName: '墨玉书单.txt',
+      kind: 'txt',
     })
-    if (picked && typeof (picked as any).then === 'function') picked = await (picked as Promise<unknown>)
-    savePath = typeof picked === 'string' ? picked : ''
+    ok = !!(res && res.ok)
   } catch (e: any) {
     flash('导出书单失败：' + String(e?.message || e))
     return
-  }
-  if (!savePath) return
-  let ok = false
-  try {
-    ok = !!window.api?.writeFile?.(savePath, lines.join('\n'))
-  } catch {
-    ok = false
   }
   flash(ok ? `已导出书单 · ${rows.length} 本` : '导出书单失败')
 }
@@ -418,13 +411,11 @@ async function exportSelected(): Promise<void> {
   if (!selected.value.size || exporting.value) return
   let dir = ''
   try {
-    const picked = window.utools?.showOpenDialog?.({
-      title: '选择导出目录',
-      properties: ['openDirectory', 'createDirectory'],
-    })
-    dir = Array.isArray(picked) && picked.length ? String(picked[0]) : ''
+    // 审核整改：导出目录由 preload 自己弹目录对话框并记住（之后的写入只允许落在该目录）
+    const picked = await (window as any).api?.pickExportDirectory?.()
+    dir = typeof picked === 'string' ? picked : ''
   } catch (e) {
-    console.error('showOpenDialog error', e)
+    console.error('pickExportDirectory error', e)
   }
   if (!dir) return
   exporting.value = true

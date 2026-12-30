@@ -327,8 +327,8 @@ export interface ExportTxtOptions {
   menus?: ChapterItem[]
   onProgress?: (progress: ExportTxtProgress) => void
   signal?: AbortSignal
-  /** 跳过 showSaveDialog 直接写这个路径（测试/自动化用） */
-  savePath?: string
+  /** 批量导出：写入已通过 preload 目录对话框选中的导出目录（文件名由本函数生成） */
+  intoExportDir?: boolean
 }
 
 export interface ExportTxtResult {
@@ -349,7 +349,8 @@ function emptyExportResult(): ExportTxtResult {
 
 /**
  * 导出整本书为 txt：优先读 reader/<id>/batch-cache/<index>，缺的章节现取（取到顺手写回缓存）；
- * 拼成整本 → window.utools.showSaveDialog 选路径 → window.api.writeFile 落盘。
+ * 拼成整本 → window.api.saveTextFile（由 preload 自己弹保存对话框并写入）落盘；
+ * intoExportDir 时走 window.api.saveTextFileInExportDir（只写入 preload 已选中的导出目录）。
  * 本地书（txt/epub/mobi）直接 readBookText 全文导出。
  */
 export async function exportTxt(book: Book, options: ExportTxtOptions = {}): Promise<ExportTxtResult> {
@@ -421,40 +422,43 @@ export async function exportTxt(book: Book, options: ExportTxtOptions = {}): Pro
       return result
     }
 
-    let savePath = options.savePath || ''
-    if (!savePath) {
-      let picked: unknown = null
-      try {
-        const dialog = window.utools?.showSaveDialog
-        if (typeof dialog === 'function') {
-          picked = dialog.call(window.utools, {
-            title: '保存为 TXT',
-            defaultPath: exportTxtFileName(book.name),
-            filters: [{ name: '文本文件', extensions: ['txt'] }],
-          })
-          if (picked && typeof (picked as any).then === 'function') picked = await (picked as Promise<unknown>)
-        }
-      } catch (e) {
-        console.error('showSaveDialog error:', e)
-      }
-      if (!picked) {
-        result.canceled = true
+    const api = (window as any).api
+    if (options.intoExportDir) {
+      const saveToDir = api?.saveTextFileInExportDir
+      if (typeof saveToDir !== 'function') {
+        result.error = '当前环境不支持写入文件'
         return result
       }
-      savePath = String(picked)
+      const res = await saveToDir(exportTxtFileName(book.name), text)
+      if (res && res.ok) {
+        result.ok = true
+        result.path = String(res.path || '')
+      } else {
+        result.error = String(res?.error || '写入文件失败')
+      }
+      return result
     }
 
-    const writeFile = window.api?.writeFile
-    if (typeof writeFile !== 'function') {
+    const saveTextFile = api?.saveTextFile
+    if (typeof saveTextFile !== 'function') {
       result.error = '当前环境不支持写入文件'
       return result
     }
-    const ok = await writeFile(savePath, text)
-    if (ok) {
+    // 审核整改：保存对话框由 preload 自己弹，渲染层不传目标路径
+    const res = await saveTextFile(text, {
+      title: '保存为 TXT',
+      defaultName: exportTxtFileName(book.name),
+      kind: 'txt',
+    })
+    if (res && res.canceled) {
+      result.canceled = true
+      return result
+    }
+    if (res && res.ok) {
       result.ok = true
-      result.path = savePath
+      result.path = String(res.path || '')
     } else {
-      result.error = '写入文件失败'
+      result.error = String(res?.error || '写入文件失败')
     }
     return result
   } catch (e: any) {

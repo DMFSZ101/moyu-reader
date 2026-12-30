@@ -170,7 +170,8 @@ export interface ImportSourceResult {
 
 /**
  * 从文本框导入书源（原版 addSource 的流程）：
- * - 以 http 开头 → `window.api.httpGet(url)` 拿文本；否则把文本当作 JSON；
+ * - 以 http 开头 → `window.api.importSourceFromUrl(url)`（preload 只接受公网 http(s) 且响应必须是
+ *   JSON 数组，专用于书源导入，不是通用抓取）；否则把文本当作 JSON；
  * - 必须是以 [ 开头的 JSON 数组 → normalizeSources → mergeSources → saveSources；
  * - 返回 { added, updated }（原版 toast: 「检索到 N 个书源，X 个已添加，Y 个已更新」）。
  * 失败抛 Error（message 给 UI 显示）。
@@ -185,24 +186,23 @@ export async function importSourceFromTextOrUrl(
   if (!raw) throw new Error('请输入书源地址或书源 JSON')
 
   let fromUrl = false
+  let parsedFromUrl: unknown[] | null = null
   if (raw.startsWith('http')) {
     fromUrl = true
-    const api = (window as unknown as { api?: { httpGet?: (url: string) => Promise<string> } }).api
-    if (typeof api?.httpGet !== 'function') {
-      throw new Error('当前环境没有 HTTP 能力（window.api.httpGet 不可用），无法从地址导入书源')
+    const api = (window as unknown as {
+      api?: { importSourceFromUrl?: (url: string) => Promise<{ ok: boolean; sources?: unknown[]; error?: string }> }
+    }).api
+    if (typeof api?.importSourceFromUrl !== 'function') {
+      throw new Error('当前环境没有书源地址导入能力（window.api.importSourceFromUrl 不可用），无法从地址导入书源')
     }
-    raw = String(await api.httpGet(raw))
-      .replace(/^\uFEFF/, '')
-      .trim()
+    const res = await api.importSourceFromUrl(raw)
+    if (!res || !res.ok) throw new Error(res?.error || '从地址导入书源失败')
+    if (!Array.isArray(res.sources)) throw new Error('书源格式不正确：必须是 JSON 数组')
+    parsedFromUrl = res.sources
   }
 
-  if (!raw.startsWith('[')) {
-    // 从 URL 拿到的文本不接受 Legado JS 脚本（远程脚本 = 远程执行代码；只加载用户本地的 .js 文件）
-    if (fromUrl) {
-      throw new Error(
-        '从地址导入只支持 JSON 书源；Legado JS 书源请把本地 .js 文件放进 ~/.moyu-reader/legado-js 后再「载入 Legado JS」',
-      )
-    }
+  if (!fromUrl && !raw.startsWith('[')) {
+    // 从 URL 拿到的内容已在上面的 importSourceFromUrl 里限定为 JSON 数组（不接受远程 Legado JS 脚本）
     // 也接受 Legado JS 书源脚本文本（头部 // @name ... 元数据）→ type:'legado-js' 书源
     const legado = legadoScriptToSource(raw)
     if (legado) {
@@ -216,10 +216,14 @@ export async function importSourceFromTextOrUrl(
   }
 
   let parsed: unknown
-  try {
-    parsed = JSON.parse(raw)
-  } catch (e: any) {
-    throw new Error('书源 JSON 解析失败：' + (e?.message || e))
+  if (fromUrl) {
+    parsed = parsedFromUrl
+  } else {
+    try {
+      parsed = JSON.parse(raw)
+    } catch (e: any) {
+      throw new Error('书源 JSON 解析失败：' + (e?.message || e))
+    }
   }
 
   const incoming = normalizeSources(parsed)

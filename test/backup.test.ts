@@ -16,8 +16,7 @@ import { LEGADO_SYNC_URLS_KEY } from '../src/main/legadoSync'
 
 let docs: Map<string, any>
 let attachments: Map<string, any>
-let writeFile: ReturnType<typeof vi.fn>
-let showSaveDialog: ReturnType<typeof vi.fn>
+let saveTextFile: ReturnType<typeof vi.fn>
 
 function installUtools(): void {
   const dbStorage = {
@@ -54,16 +53,20 @@ function installUtools(): void {
     },
   }
   ;(globalThis as any).window = {
-    utools: { dbStorage, db, showSaveDialog },
-    api: { writeFile },
+    utools: { dbStorage, db },
+    api: { saveTextFile },
   }
 }
 
 beforeEach(() => {
   docs = new Map()
   attachments = new Map()
-  writeFile = vi.fn(() => true)
-  showSaveDialog = vi.fn(() => undefined)
+  saveTextFile = vi.fn(async (_text: string, _opts?: any) => ({
+    ok: true,
+    canceled: false,
+    path: 'D:/picked.json',
+    error: '',
+  }))
   installUtools()
 })
 
@@ -221,33 +224,36 @@ describe('backup: collectBackup / overview', () => {
 })
 
 describe('backup: exportBackup', () => {
-  it('writes the JSON backup to savePath', async () => {
+  it('writes the JSON backup via window.api.saveTextFile (preload owns the save dialog)', async () => {
     docs.set('reader/book/1', { _id: 'reader/book/1', value: { id: '1', name: 'A' } })
-    const res = await exportBackup({ savePath: 'D:/bk.json', now: new Date(2026, 11, 18, 3, 0, 0) })
+    saveTextFile.mockResolvedValue({ ok: true, canceled: false, path: 'D:/bk.json', error: '' })
+    const res = await exportBackup({ now: new Date(2026, 11, 18, 3, 0, 0) })
     expect(res.ok).toBe(true)
     expect(res.path).toBe('D:/bk.json')
     expect(res.docCount).toBe(1)
-    expect(writeFile).toHaveBeenCalledTimes(1)
-    const text = writeFile.mock.calls[0][1] as string
+    expect(saveTextFile).toHaveBeenCalledTimes(1)
+    const text = saveTextFile.mock.calls[0][0] as string
     expect(validateBackup(text).ok).toBe(true)
     expect(JSON.parse(text).app).toBe(BACKUP_APP)
+    const opts = saveTextFile.mock.calls[0][1] as any
+    expect(opts.kind).toBe('json')
+    expect(opts.defaultName).toContain('moyu-reader-backup-')
   })
 
-  it('uses showSaveDialog and treats undefined as canceled', async () => {
+  it('treats canceled saveTextFile as canceled', async () => {
+    saveTextFile.mockResolvedValue({ ok: false, canceled: true, path: '', error: '' })
     const res = await exportBackup()
     expect(res.canceled).toBe(true)
     expect(res.ok).toBe(false)
-    expect(writeFile).not.toHaveBeenCalled()
-    showSaveDialog.mockReturnValue('D:/picked.json')
+    saveTextFile.mockResolvedValue({ ok: true, canceled: false, path: 'D:/picked.json', error: '' })
     const res2 = await exportBackup()
     expect(res2.ok).toBe(true)
-    expect(showSaveDialog).toHaveBeenCalled()
-    expect(writeFile).toHaveBeenCalledWith('D:/picked.json', expect.any(String))
+    expect(saveTextFile).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ kind: 'json' }))
   })
 
-  it('reports writeFile failure', async () => {
-    writeFile.mockReturnValue(false)
-    const res = await exportBackup({ savePath: 'D:/x.json' })
+  it('reports saveTextFile failure', async () => {
+    saveTextFile.mockResolvedValue({ ok: false, canceled: false, path: '', error: '写入文件失败：EACCES' })
+    const res = await exportBackup()
     expect(res.ok).toBe(false)
     expect(res.error).toContain('写入')
   })

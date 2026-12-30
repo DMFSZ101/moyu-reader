@@ -215,15 +215,15 @@ describe('importSourceFromTextOrUrl', () => {
     expect(s.content_filter).toEqual(['b2xk', 'bmV3'])
   })
 
-  it('treats text starting with http as a URL and calls window.api.httpGet', async () => {
-    const payload = JSON.stringify([makeSource({ source_name: '远程源' })])
-    const httpGet = vi.fn(async () => payload)
-    ;(globalThis as any).window.api = { httpGet }
+  it('treats text starting with http as a URL and calls window.api.importSourceFromUrl', async () => {
+    const payload = [makeSource({ source_name: '远程源' })]
+    const importSourceFromUrl = vi.fn(async () => ({ ok: true, sources: payload }))
+    ;(globalThis as any).window.api = { importSourceFromUrl }
 
     const r = await importSourceFromTextOrUrl('https://example.com/book_source.txt')
 
-    expect(httpGet).toHaveBeenCalledTimes(1)
-    expect(httpGet).toHaveBeenCalledWith('https://example.com/book_source.txt')
+    expect(importSourceFromUrl).toHaveBeenCalledTimes(1)
+    expect(importSourceFromUrl).toHaveBeenCalledWith('https://example.com/book_source.txt')
     expect(r).toEqual({ added: 1, updated: 0 })
     expect(getSources().map(s => s.source_name)).toEqual(['远程源'])
   })
@@ -240,8 +240,8 @@ describe('importSourceFromTextOrUrl', () => {
     await expect(importSourceFromTextOrUrl('   ')).rejects.toThrow()
   })
 
-  it('reports a friendly error when httpGet is not available (api has no httpGet)', async () => {
-    await expect(importSourceFromTextOrUrl('https://example.com/book_source.txt')).rejects.toThrow(/httpGet/)
+  it('reports a friendly error when importSourceFromUrl is not available (api has no importSourceFromUrl)', async () => {
+    await expect(importSourceFromTextOrUrl('https://example.com/book_source.txt')).rejects.toThrow(/importSourceFromUrl/)
   })
 
   it('rejects when the JSON array has no valid source', async () => {
@@ -262,8 +262,10 @@ describe('importSourceFromTextOrUrl', () => {
   })
 
   it('rejects a Legado JS script fetched from a URL (remote script loading removed)', async () => {
-    const script = '// @name 脚本源\n// @url https://js.example/\nasync function search(k, p) { return [] }'
-    ;(globalThis as any).window.api = { httpGet: vi.fn(async () => script) }
+    // preload 的 importSourceFromUrl 只接受 JSON 数组，非数组响应会被拒绝
+    ;(globalThis as any).window.api = {
+      importSourceFromUrl: vi.fn(async () => ({ ok: false, error: '从地址导入只支持 JSON 书源（以 [ 开头）' })),
+    }
     await expect(importSourceFromTextOrUrl('https://example.com/legado.js')).rejects.toThrow(/JSON/)
   })
 })

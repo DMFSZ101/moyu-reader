@@ -1,9 +1,18 @@
-﻿// 主窗口 preload：把只有 Node 才能做的本地书能力暴露为 window.api。
+// 主窗口 preload：把只有 Node 才能做的本地能力暴露为 window.api。
+//
+// 安全边界（审核整改）：
+// - 不向前端暴露「任意路径读写」：本地书的读取只接受「preload 自己弹文件对话框选中的文件」
+//   或「uTools onPluginEnter 文件入口登记的文件」（preload 自己注册 onPluginEnter 捕获，
+//   再通过 DOM 事件转发给渲染层，渲染层无法伪造白名单）；导出/保存由 preload 自己弹
+//   showSaveDialog 并写入，不接受渲染层传入的目标路径。
+// - 不向前端暴露「任意 URL 抓取」：window.api 不再有 httpGet / getImageData 这类通用抓取；
+//   书源测速与「从地址导入书源」由专门的 preload 方法完成（仅公网 http(s)，测速只抓已导入
+//   书源的 source_url）。
 import { ipcRenderer } from 'electron'
 import { createHash } from 'node:crypto'
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { homedir, tmpdir } from 'node:os'
+import { basename, join, resolve } from 'node:path'
 import { isSourceScriptAllowed } from '../src/shared/sourceScripts'
 import {
   searchOnline as searchOnlineImpl,
@@ -13,7 +22,6 @@ import {
   fetchOnlineChapter as fetchOnlineChapterImpl,
   fetchOnlineMenus as fetchOnlineMenusImpl,
   httpGet as httpGetImpl,
-  httpGetBuffer,
   loadLegadoSources as loadLegadoSourcesImpl,
   legadoGetBookshelf as legadoGetBookshelfImpl,
   legadoGetBookshelfResult as legadoGetBookshelfResultImpl,
@@ -23,7 +31,7 @@ import {
   legadoDeleteBook as legadoDeleteBookImpl,
 } from './source-api.js'
 import type { BookSource } from '../src/shared/source-types'
-import type { ChapterItem } from '../src/shared/types'
+import type { ChapterItem, LocalParseResult } from '../src/shared/types'
 
 /**
  * 按 UTF-8 字节数把长文本分块（uTools 附件有大小上限）。
@@ -58,6 +66,9 @@ export function splitTextToChunks(text: string, n = 9_500_000): string[] {
 // ---------------------------------------------------------------------------
 /** preload 出错时追加写入的日志文件（Windows: %TEMP%\moyu-reader-v2-preload-error.log） */
 export const PRELOAD_ERROR_LOG = join(tmpdir(), 'moyu-reader-v2-preload-error.log')
+
+/** 导入失败诊断日志的固定文件名（写在 os.tmpdir() 下；不接受调用方传入文件名） */
+export const IMPORT_ERROR_LOG_NAME = 'moyu-reader-v2-import-error.log'
 
 function preloadErrorDetail(e: unknown): string {
   if (e instanceof Error) return e.stack || e.message
@@ -109,13 +120,386 @@ if (!preloadGlobal.__moyuPreloadHandlersInstalled) {
   } catch {}
 }
 
+// ---------------------------------------------------------------------------
+// uTools 访问 & 文件授权状态
+// ---------------------------------------------------------------------------
+interface UtoolsLike {
+  showOpenDialog?: (opts: unknown) => string[] | undefined
+  showSaveDialog?: (opts: unknown) => string | undefined
+  onPluginEnter?: (cb: (action: unknown) => void) => void
+  dbStorage?: { getItem?: (key: string) => unknown }
+}
+
+function getUtools(): UtoolsLike | undefined {
+  const w = (globalThis as any).window
+  const u = (w && w.utools) || (globalThis as any).utools
+  return u as UtoolsLike | undefined
+}
+
+/** 归一化路径用于白名单比对（Windows 大小写不敏感） */
+function normPath(p: unknown): string {
+  const raw = String(p ?? '').trim()
+  if (!raw) return ''
+  try {
+    const abs = resolve(raw)
+    return process.platform === 'win32' ? abs.toLowerCase() : abs
+  } catch {
+    return raw
+  }
+}
+
+/** 允许读取的文件路径：只来自 preload 自己的文件对话框，或 uTools 文件入口（onPluginEnter） */
+const allowedReadPaths = new Set<string>()
+/** 允许批量导出到的目录：只来自 preload 自己的目录选择对话框 */
+let allowedExportDir = ''
+/** 允许读取 Legado .js 书源的目录：只来自 preload 自己的目录选择对话框 */
+let allowedLegadoDir = ''
+
+function showOpenDialogSafe(opts: unknown): string[] {
+  const u = getUtools()
+  const fn = u?.showOpenDialog
+  if (typeof fn !== 'function') throw new Error('uTools showOpenDialog 不可用')
+  const res = fn.call(u, opts)
+  return Array.isArray(res) ? res.map((x) => String(x)).filter(Boolean) : []
+}
+
+function showSaveDialogSafe(opts: unknown): string {
+  const u = getUtools()
+  const fn = u?.showSaveDialog
+  if (typeof fn !== 'function') throw new Error('uTools showSaveDialog 不可用')
+  const res = fn.call(u, opts)
+  return typeof res === 'string' ? res : ''
+}
+
+function filePathsOfPluginEnter(action: any): string[] {
+  const out: string[] = []
+  if (!action || action.type !== 'files' || !Array.isArray(action.payload)) return out
+  for (const f of action.payload) {
+    if (typeof f === 'string') {
+      if (f) out.push(f)
+      continue
+    }
+    if (!f || typeof f !== 'object') continue
+    if (f.isDirectory === true) continue
+    if (typeof f.path === 'string' && f.path) out.push(f.path)
+  }
+  return out
+}
+
+function onPluginEnterCaptured(action: unknown): void {
+  try {
+    // 每次进入重新登记：只有本次进入时 uTools 传入的文件才在白名单里
+    allowedReadPaths.clear()
+    for (const p of filePathsOfPluginEnter(action)) allowedReadPaths.add(normPath(p))
+  } catch {}
+  try {
+    // uTools 的 onPluginEnter 只能保存一个回调（后注册覆盖先注册），所以由 preload 统一注册、
+    // 把事件通过 DOM 事件转发给渲染层（src/main/pluginEvents.ts 监听 moyu:plugin-enter）。
+    const w = (globalThis as any).window
+    if (w && typeof w.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+      w.dispatchEvent(new CustomEvent('moyu:plugin-enter', { detail: action }))
+    }
+  } catch {
+    // 转发失败不能影响文件白名单登记
+  }
+}
+
+function installPluginEnterCapture(attempt = 0): void {
+  try {
+    const u = getUtools()
+    if (u && typeof u.onPluginEnter === 'function') {
+      u.onPluginEnter(onPluginEnterCaptured)
+      return
+    }
+  } catch {}
+  // uTools 可能稍晚注入 window.utools：最多重试 20 次（约 1s）
+  if (attempt < 20) setTimeout(() => installPluginEnterCapture(attempt + 1), 50)
+}
+
+// ---------------------------------------------------------------------------
+// 文件能力（全部限制在用户通过对话框选中的文件 / 目录内）
+// ---------------------------------------------------------------------------
+function md5OfFile(p: string): string | null {
+  try {
+    return createHash('md5').update(readFileSync(p)).digest('hex')
+  } catch {
+    return null
+  }
+}
+
+type ParseWithMd5 = LocalParseResult & { md5?: string | null }
+
+async function parseAllowedFile(p: string): Promise<ParseWithMd5> {
+  let parsed: LocalParseResult
+  try {
+    parsed = await parseLocalBookImpl(p)
+  } catch (e) {
+    parsed = { ok: false, error: preloadErrorMessage(e) }
+  }
+  if (!parsed || !parsed.ok) return parsed as ParseWithMd5
+  return { ...(parsed as any), md5: md5OfFile(p) }
+}
+
+export interface PickedLocalBook {
+  path: string
+  md5: string | null
+  result: LocalParseResult
+}
+
+export interface PickLocalBooksResult {
+  ok: boolean
+  canceled: boolean
+  error?: string
+  files: PickedLocalBook[]
+}
+
+/** 让 preload 自己弹文件选择框，记住本次允许的路径并解析（选择 + 读取合并） */
+async function pickLocalBooks(): Promise<PickLocalBooksResult> {
+  let paths: string[] = []
+  try {
+    paths = showOpenDialogSafe({
+      title: '导入本地书籍',
+      filters: [{ name: '电子书', extensions: ['txt', 'epub', 'mobi'] }],
+      properties: ['openFile', 'multiSelections'],
+    })
+  } catch (e) {
+    return { ok: false, canceled: false, error: preloadErrorMessage(e), files: [] }
+  }
+  if (!paths.length) return { ok: true, canceled: true, files: [] }
+
+  const files: PickedLocalBook[] = []
+  for (const p of paths) {
+    if (!p) continue
+    allowedReadPaths.add(normPath(p))
+    const parsed = await parseAllowedFile(p)
+    files.push({ path: p, md5: (parsed as any).md5 ?? null, result: parsed })
+  }
+  return { ok: true, canceled: false, files }
+}
+
+/** 解析已授权路径（来自 preload 的文件对话框，或 uTools 文件入口 onPluginEnter） */
+async function parseLocalBook(path: unknown): Promise<ParseWithMd5> {
+  const p = String(path ?? '')
+  const key = normPath(p)
+  if (!key || !allowedReadPaths.has(key)) {
+    return { ok: false, error: '未授权的文件路径：只能读取通过文件对话框或 uTools 文件入口选择的文件' }
+  }
+  return parseAllowedFile(p)
+}
+
+function sanitizeDefaultName(name: unknown, kind: 'txt' | 'json'): string {
+  let n = basename(String(name ?? '')).replace(/[\r\n\t]+/g, ' ').trim()
+  if (!n || n === '.' || n === '..') n = kind === 'json' ? 'moyu-reader-backup.json' : 'moyu-export.txt'
+  if (kind === 'txt' && !/\.txt$/i.test(n)) n += '.txt'
+  if (kind === 'json' && !/\.json$/i.test(n)) n += '.json'
+  return n
+}
+
+export interface SaveTextResult {
+  ok: boolean
+  canceled: boolean
+  path: string
+  error: string
+}
+
+/** 让 preload 自己弹保存框并把文本写入用户选中的路径（不接受渲染层传入路径） */
+async function saveTextFile(
+  text: unknown,
+  opts: { title?: string; defaultName?: string; kind?: 'txt' | 'json' } = {},
+): Promise<SaveTextResult> {
+  const body = String(text ?? '')
+  const kind: 'txt' | 'json' = opts && opts.kind === 'json' ? 'json' : 'txt'
+  const filters =
+    kind === 'json'
+      ? [{ name: 'JSON 备份文件', extensions: ['json'] }]
+      : [{ name: '文本文件', extensions: ['txt'] }]
+  const defaultName = sanitizeDefaultName(opts && opts.defaultName, kind)
+  let picked = ''
+  try {
+    picked = showSaveDialogSafe({
+      title: (opts && opts.title) || (kind === 'json' ? '保存文件' : '保存为 TXT'),
+      defaultPath: defaultName,
+      filters,
+    })
+  } catch (e) {
+    return { ok: false, canceled: false, path: '', error: preloadErrorMessage(e) }
+  }
+  if (!picked) return { ok: false, canceled: true, path: '', error: '' }
+  try {
+    writeFileSync(picked, body, 'utf8')
+    return { ok: true, canceled: false, path: picked, error: '' }
+  } catch (e) {
+    return { ok: false, canceled: false, path: picked, error: '写入文件失败：' + preloadErrorMessage(e) }
+  }
+}
+
+/** 让 preload 自己弹目录选择框（批量导出 TXT 用），记住本次允许的导出目录 */
+async function pickExportDirectory(): Promise<string | null> {
+  try {
+    const picked = showOpenDialogSafe({
+      title: '选择导出目录',
+      properties: ['openDirectory', 'createDirectory'],
+    })
+    const dir = picked.length ? String(picked[0]) : ''
+    allowedExportDir = dir ? resolve(dir) : ''
+    return allowedExportDir || null
+  } catch {
+    return null
+  }
+}
+
+export interface SaveToExportDirResult {
+  ok: boolean
+  path: string
+  error: string
+}
+
+/** 写到上一步由对话框选中的导出目录（只接受单个文件名，不能带路径分隔符/..） */
+async function saveTextFileInExportDir(fileName: unknown, text: unknown): Promise<SaveToExportDirResult> {
+  if (!allowedExportDir) return { ok: false, path: '', error: '尚未选择导出目录' }
+  const raw = String(fileName ?? '')
+  if (/[\\/]/.test(raw) || raw.includes('..')) {
+    return { ok: false, path: '', error: '文件名不合法' }
+  }
+  let safe = basename(raw).replace(/[\r\n\t]+/g, ' ').trim()
+  if (!safe || safe === '.' || safe === '..') return { ok: false, path: '', error: '文件名不合法' }
+  // 导出目录只用于导出 TXT：文件名统一以 .txt 结尾
+  if (!/\.txt$/i.test(safe)) safe += '.txt'
+  const target = join(allowedExportDir, safe)
+  if (resolve(target) !== resolve(allowedExportDir, safe)) {
+    return { ok: false, path: '', error: '目标路径不在导出目录内' }
+  }
+  try {
+    writeFileSync(target, String(text ?? ''), 'utf8')
+    return { ok: true, path: target, error: '' }
+  } catch (e) {
+    return { ok: false, path: '', error: '写入文件失败：' + preloadErrorMessage(e) }
+  }
+}
+
+/** 写固定文件名的导入诊断日志到 os.tmpdir()（不接受调用方传入文件名/路径） */
+function writeImportErrorLog(text: unknown): boolean {
+  try {
+    writeFileSync(join(tmpdir(), IMPORT_ERROR_LOG_NAME), String(text ?? ''), 'utf8')
+    return true
+  } catch (e) {
+    console.error('writeImportErrorLog error:', e)
+    return false
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 网络能力（仅限书源相关用途；不暴露通用抓取）
+// ---------------------------------------------------------------------------
+function storedBookSources(): any[] {
+  try {
+    const raw = getUtools()?.dbStorage?.getItem?.('reader/source')
+    return Array.isArray(raw) ? raw : []
+  } catch {
+    return []
+  }
+}
+
+export interface TestSourceResult {
+  ok: boolean
+  ms: number
+  status?: number
+  error?: string
+}
+
+/** 给已导入书源测速：只请求该已导入书源的 source_url，不接受任意 URL */
+async function testBookSource(sourceName: unknown): Promise<TestSourceResult> {
+  const name = String(sourceName ?? '')
+  const src = storedBookSources().find((s: any) => s && String(s.source_name ?? '') === name)
+  if (!src) return { ok: false, ms: 0, error: '书源不存在' }
+  const url = String(src.source_url ?? '').trim()
+  if (!url) return { ok: false, ms: 0, error: '书源缺少地址' }
+  const t0 = Date.now()
+  try {
+    const res = await httpGetImpl(url, { timeout: 8000 })
+    return {
+      ok: !!res.ok,
+      ms: Date.now() - t0,
+      status: res.status,
+      error: res.ok ? '' : 'HTTP ' + res.status,
+    }
+  } catch (e) {
+    return { ok: false, ms: Date.now() - t0, error: preloadErrorMessage(e) }
+  }
+}
+
+export interface ImportSourceFromUrlResult {
+  ok: boolean
+  sources?: unknown[]
+  error?: string
+}
+
+/** 从地址导入书源 JSON：只接受公网 http(s)，且响应必须是 JSON 数组（仅用于导入书源） */
+async function importSourceFromUrl(url: unknown): Promise<ImportSourceFromUrlResult> {
+  const raw = String(url ?? '').trim()
+  if (!raw) return { ok: false, error: '请输入书源地址' }
+  if (!/^https?:\/\//i.test(raw)) return { ok: false, error: '书源地址必须是 http(s) URL' }
+  try {
+    const res = await httpGetImpl(raw, { timeout: 10_000 })
+    if (!res.ok) return { ok: false, error: 'HTTP ' + res.status }
+    const text = String(res.text ?? '').replace(/^\uFEFF/, '').trim()
+    if (!text.startsWith('[')) {
+      return { ok: false, error: '从地址导入只支持 JSON 书源（以 [ 开头）' }
+    }
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(text)
+    } catch (e) {
+      return { ok: false, error: '书源 JSON 解析失败：' + preloadErrorMessage(e) }
+    }
+    if (!Array.isArray(parsed)) return { ok: false, error: '书源格式不正确：必须是 JSON 数组' }
+    return { ok: true, sources: parsed }
+  } catch (e) {
+    return { ok: false, error: preloadErrorMessage(e) }
+  }
+}
+
+export interface LoadLegadoSourcesResult {
+  ok: boolean
+  canceled?: boolean
+  error?: string
+  sources: BookSource[]
+}
+
+/** 载入 Legado JS 书源：由 preload 自己弹目录选择框，只读取用户选中的目录（不接受渲染层传目录） */
+async function loadLegadoSources(): Promise<LoadLegadoSourcesResult> {
+  let picked: string[] = []
+  try {
+    const defaultDir = join(homedir(), '.moyu-reader', 'legado-js')
+    const opts: Record<string, unknown> = { title: '选择 Legado JS 书源目录', properties: ['openDirectory'] }
+    if (existsSync(defaultDir)) opts.defaultPath = defaultDir
+    picked = showOpenDialogSafe(opts)
+  } catch (e) {
+    return { ok: false, error: preloadErrorMessage(e), sources: [] }
+  }
+  const dir = picked.length ? String(picked[0]) : ''
+  if (!dir) return { ok: true, canceled: true, sources: [] }
+  allowedLegadoDir = resolve(dir)
+  try {
+    const sources = await loadLegadoSourcesImpl({ dir: allowedLegadoDir })
+    return { ok: true, sources: Array.isArray(sources) ? sources : [] }
+  } catch (e) {
+    return { ok: false, error: preloadErrorMessage(e), sources: [] }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// window.api
+// ---------------------------------------------------------------------------
 let api: any
 try {
   api = {
-    parseLocalBook: (p: string) => parseLocalBookImpl(p),
-    fileExists: (p: string) => existsSync(p),
-    getFileMd5: async (p: string) =>
-      existsSync(p) ? createHash('md5').update(readFileSync(p)).digest('hex') : null,
+    // ---- 本地文件（路径全部来自 preload 自己的对话框或 uTools 文件入口）----
+    /** 弹文件选择框 → 只读取/解析用户本次选中的文件（返回解析结果 + 文件 md5） */
+    pickLocalBooks,
+    /** 解析已授权路径（文件对话框选中的，或 uTools 文件入口 onPluginEnter 传入的） */
+    parseLocalBook,
+    /** 从 utools.db 附件重建本地书全文（book.path = 'reader/<id>/content0,...'） */
     readBookText: async (book: any) => {
       const paths = String(book?.path || '')
         .split(',')
@@ -126,26 +510,14 @@ try {
       return bufs.length ? Buffer.concat(bufs).toString('utf8') : null
     },
     splitTextToChunks,
-    /** 写文本文件（导出 TXT 用）；成功 true，失败 false（不抛） */
-    writeFile: (p: string, text: string): boolean => {
-      try {
-        writeFileSync(p, text, 'utf8')
-        return true
-      } catch (e) {
-        console.error('writeFile error:', e)
-        return false
-      }
-    },
-    /** 写临时诊断日志到 os.tmpdir()/<name>（覆盖写，utf8）；成功 true，失败 false（不抛） */
-    writeTempLog: (name: string, text: string): boolean => {
-      try {
-        writeFileSync(join(tmpdir(), name), text, 'utf8')
-        return true
-      } catch (e) {
-        console.error('writeTempLog error:', e)
-        return false
-      }
-    },
+    /** 弹保存框并由 preload 写入文本（导出 TXT / 导出备份 / 导出书单） */
+    saveTextFile,
+    /** 弹目录选择框（批量导出 TXT）→ 返回目录；之后的写入只允许落在该目录内 */
+    pickExportDirectory,
+    /** 把文本写入上一步选中的导出目录（单个文件名） */
+    saveTextFileInExportDir,
+    /** 写固定文件名的导入诊断日志（os.tmpdir()/moyu-reader-v2-import-error.log） */
+    writeImportErrorLog,
     /** 在线搜书：跨书源 buildSearchUrl → httpGet → parseSearchResult（node/source/search.searchOnline） */
     searchOnline: (keyword: string, sources: BookSource[]) =>
       searchOnlineImpl(keyword, (Array.isArray(sources) ? sources : []).filter((s) => isSourceScriptAllowed(s))),
@@ -167,8 +539,12 @@ try {
     },
     /** 清空 node 侧内存目录缓存 */
     clearMenuCache: () => clearMenuCacheImpl(),
-    /** Legado JS 书源：只读用户本地目录的 .js 文件（node/source/legadojs.loadLegadoSources） */
-    loadLegadoSources: (options?: { dir?: string }) => loadLegadoSourcesImpl(options),
+    /** 书源测速：只请求已导入书源的 source_url */
+    testBookSource,
+    /** 从地址导入书源 JSON（只接受公网 http(s) + JSON 数组） */
+    importSourceFromUrl,
+    /** Legado JS 书源：preload 自弹目录选择框，只读用户选中的目录里的 .js 文件 */
+    loadLegadoSources,
     /** Legado（阅读）同步服务客户端（node/legado.ts） */
     legadoGetBookshelf: (cfg: any) => legadoGetBookshelfImpl(cfg),
     /** getBookshelf 带错误详情：{ok:true,books} | {ok:false,error}（UI 原样显示 errorMsg，如「请先登录」） */
@@ -179,36 +555,14 @@ try {
     legadoSaveProgress: (cfg: any, book: any, chapterTitle?: string) =>
       legadoSaveBookProgressImpl(cfg, book, chapterTitle),
     legadoDeleteBook: (cfg: any, bookUrl: string) => legadoDeleteBookImpl(cfg, bookUrl),
-    /** 在线图片 → 字节数组（number[]）；失败 null */
-    getImageData: async (url: string) => {
-      try {
-        const res = await httpGetBuffer(url, {
-          timeout: 6000,
-          strictSSL: false,
-          headers: {
-            'User-Agent':
-              'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/108.0.0.0 Safari/537.36',
-          },
-        })
-        if (!res.ok) return null
-        return Array.from(res.buf)
-      } catch {
-        return null
-      }
-    },
-    /** 抓 URL 文本：成功返回 text，失败抛错（书源测速 / 从地址导入书源用） */
-    httpGet: async (url: string, timeout?: number) => {
-      const res = await httpGetImpl(url, timeout === undefined ? {} : { timeout })
-      if (!res.ok) throw new Error('HTTP ' + res.status)
-      return res.text
-    },
     sendReaderMessage: (win: any, msg: any) => win.webContents.send('ping', msg),
     onReaderMessage: (cb: (m: any) => void) => ipcRenderer.on('pong', (_e, m) => cb(m)),
   }
   ;(window as any).api = api
+  // 文件入口（type:files）的路径授权：只能由 preload 自己注册 onPluginEnter 捕获
+  installPluginEnterCapture()
 } catch (e) {
   // api 构建/赋值失败：写日志 + 让主窗口横幅显示原因（window.api 仍是 undefined）
   recordPreloadError('preload api init', e)
 }
 export default api
-

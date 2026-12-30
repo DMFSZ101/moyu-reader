@@ -272,7 +272,7 @@ export interface HttpBufferResponse {
 }
 
 /**
- * 同 httpGet，但返回原始字节（不经过 decodeText）—— 图片等二进制下载用（getImageData 桥）。
+ * 同 httpGet，但返回原始字节（不经过 decodeText）—— 二进制响应下载用（仅 node 内部使用，不直接暴露给渲染层）。
  */
 export async function httpGetBuffer(url: string, options: HttpGetOptions = {}): Promise<HttpBufferResponse> {
   const raw = await httpRequestRaw(url, options)

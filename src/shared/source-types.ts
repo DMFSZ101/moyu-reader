@@ -50,6 +50,8 @@ export interface BookSource {
   legado_js?: string
   /** Legado JS 书源脚本路径（loadLegadoSources 从本地目录读入时记录） */
   legado_js_path?: string
+  /** Legado JS 书源脚本内容 SHA-256（loadLegadoSources 读入时记录，便于核对导入的可执行脚本） */
+  legado_js_hash?: string
   /** Legado JS 书源元数据（@name/@version/@author/...，见 LegadoScriptMeta） */
   legado_meta?: unknown
   /** 原版 JSON 书源必填；Legado JS 书源可省（@url 元数据可填 source_url） */

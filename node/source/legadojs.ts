@@ -11,6 +11,7 @@
 // 这里防的是误触和失控（死循环可终止 / 内存有上限），不是对抗恶意代码的边界 ——
 // 因此只从用户自己挑选的本地 .js 文件加载书源（不加载远程 URL），不要加载来源不明的脚本。
 import { Worker, MessageChannel } from 'node:worker_threads'
+import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
@@ -1070,7 +1071,8 @@ export function listLegadoJsFiles(dir: string): string[] {
 /**
  * 读用户目录里的本地 `.js` 文件 → BookSource[]（type:'legado-js'）。
  * 只从本地文件读：不提供 URL 加载（远程脚本 = 远程执行代码，见文件头「不是安全沙箱」的说明）。
- * 不带参数时扫默认目录（defaultLegadoDir()）；也可指定 { dir }。
+ * 不带参数时扫默认目录（defaultLegadoDir()）；也可指定 { dir }（preload 只传入用户经目录对话框选中的目录）。
+ * 每个书源记录脚本来源路径 legado_js_path 与内容 SHA-256 legado_js_hash，便于用户核对可执行书源。
  * 单个文件失败不影响其它（静默跳过）。
  */
 export async function loadLegadoSources(options: LoadLegadoSourcesOptions = {}): Promise<BookSource[]> {
@@ -1084,7 +1086,11 @@ export async function loadLegadoSources(options: LoadLegadoSourcesOptions = {}):
         path: file,
         fallbackName: path.basename(file).replace(/\.js$/i, ''),
       })
-      if (src) out.push(src)
+      if (src) {
+        src.legado_js_path = file
+        src.legado_js_hash = createHash('sha256').update(script).digest('hex')
+        out.push(src)
+      }
     } catch {
       // 单个文件读不了：跳过
     }

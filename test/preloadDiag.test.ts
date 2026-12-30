@@ -46,13 +46,13 @@ describe('preload diagnostics', () => {
     expect((globalThis as any).__moyuPreloadHandlersInstalled).toBe(true)
   })
 
-  it('writeTempLog writes text to os.tmpdir()/<name>', async () => {
+  it('writeImportErrorLog writes text to the fixed os.tmpdir() log (no caller-supplied name)', async () => {
     const { default: api } = await import('../node/preload')
-    const name = 'moyu-reader-v2-test-write-temp-log.log'
+    const name = 'moyu-reader-v2-import-error.log'
     const file = join(tmpdir(), name)
     const prev = existsSync(file) ? readFileSync(file, 'utf8') : null
     try {
-      expect(api.writeTempLog(name, 'hello log')).toBe(true)
+      expect(api.writeImportErrorLog('hello log')).toBe(true)
       expect(readFileSync(file, 'utf8')).toBe('hello log')
     } finally {
       if (prev === null) unlinkSync(file)

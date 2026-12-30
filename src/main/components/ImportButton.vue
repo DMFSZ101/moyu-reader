@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { importLocalPaths, getLastImportErrors, getLastImportSkipped } from '../importer'
-import { IMPORT_EMPTY_MESSAGE, IMPORT_ERROR_LOG_FILE, formatImportError } from '../importError'
+import { importPickedLocalBooks, getLastImportErrors, getLastImportSkipped } from '../importer'
+import { IMPORT_EMPTY_MESSAGE, formatImportError } from '../importError'
 
 // 根节点改成 span + 错误文案（fragment）：class 等透传属性手动绑到 button 上
 defineOptions({ inheritAttrs: false })
@@ -12,24 +12,11 @@ const busy = ref(false)
 /** 可见的导入错误（原来只有 console.error，uTools 里根本看不到） */
 const importError = ref('')
 
-function utoolsShowOpenDialog(): string[] | undefined {
-  const w = window as any
-  const utools = w?.utools ?? (globalThis as any).utools
-  const showOpenDialog = utools?.showOpenDialog
-  if (typeof showOpenDialog !== 'function') {
-    throw new Error('uTools showOpenDialog 不可用（window.utools 未注入）')
-  }
-  return showOpenDialog.call(utools, {
-    filters: [{ name: '电子书', extensions: ['txt', 'epub', 'mobi'] }],
-    properties: ['openFile', 'multiSelections'],
-  })
-}
-
-/** 0 本成功时把逐文件错误写到 os.tmpdir()/moyu-reader-v2-import-error.log（uTools 没有控制台） */
+/** 0 本成功时把逐文件错误写到 os.tmpdir() 的固定日志（渲染层只传文本，文件名由 preload 固定） */
 function writeImportErrorLog(paths: string[], details: string[]): void {
   try {
     const api = (window as any).api
-    if (typeof api?.writeTempLog !== 'function') return
+    if (typeof api?.writeImportErrorLog !== 'function') return
     const lines = [
       `[${new Date().toISOString()}] ${IMPORT_EMPTY_MESSAGE}`,
       `文件数：${paths.length}`,
@@ -38,7 +25,7 @@ function writeImportErrorLog(paths: string[], details: string[]): void {
       ...(details.length ? details.map((d) => `- ${d}`) : ['- （无详情）']),
       '',
     ]
-    api.writeTempLog(IMPORT_ERROR_LOG_FILE, lines.join('\n'))
+    api.writeImportErrorLog(lines.join('\n'))
   } catch (e) {
     console.error('writeImportErrorLog failed', e)
   }
@@ -47,18 +34,24 @@ function writeImportErrorLog(paths: string[], details: string[]): void {
 async function pickLocalBooks() {
   if (busy.value) return
   importError.value = ''
-  let paths: string[] | undefined
-  try {
-    paths = utoolsShowOpenDialog()
-  } catch (e) {
-    console.error('showOpenDialog failed', e)
-    importError.value = formatImportError(e)
+  const api = (window as any).api
+  if (!api || typeof api.pickLocalBooks !== 'function') {
+    importError.value = formatImportError(new Error('当前环境不支持导入本地书（window.api.pickLocalBooks 不可用）'))
     return
   }
-  if (!paths || paths.length === 0) return
   busy.value = true
   try {
-    const imported = await importLocalPaths(paths)
+    // 审核整改：由 preload 自己弹文件对话框、记住本次允许路径并解析（渲染层不再传路径）
+    const picked = await api.pickLocalBooks()
+    if (!picked || picked.canceled) return
+    if (!picked.ok) {
+      importError.value = formatImportError(new Error(picked.error || '选择本地书籍失败'))
+      return
+    }
+    const files = Array.isArray(picked.files) ? picked.files : []
+    const paths = files.map((f: any) => String(f.path))
+    if (!files.length) return
+    const imported = await importPickedLocalBooks(files)
     if (imported.length === 0) {
       const details = getLastImportErrors()
       const skipped = getLastImportSkipped()

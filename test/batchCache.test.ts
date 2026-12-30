@@ -23,8 +23,8 @@ let fetchOnlineChapter: ReturnType<typeof vi.fn>
 let fetchOnlineMenus: ReturnType<typeof vi.fn>
 let legadoGetContent: ReturnType<typeof vi.fn>
 let readBookText: ReturnType<typeof vi.fn>
-let writeFile: ReturnType<typeof vi.fn>
-let showSaveDialog: ReturnType<typeof vi.fn>
+let saveTextFile: ReturnType<typeof vi.fn>
+let saveTextFileInExportDir: ReturnType<typeof vi.fn>
 
 const menus: ChapterItem[] = [
   { name: '第一章', url: 'https://x/1', index: 0 },
@@ -46,17 +46,32 @@ beforeEach(() => {
   fetchOnlineMenus = vi.fn(async () => null)
   legadoGetContent = vi.fn(async () => null)
   readBookText = vi.fn(async () => null)
-  writeFile = vi.fn(() => true)
-  showSaveDialog = vi.fn(() => 'D:/out/测试书.txt')
+  saveTextFile = vi.fn(async (_text: string, _opts?: any) => ({
+    ok: true,
+    canceled: false,
+    path: 'D:/out/测试书.txt',
+    error: '',
+  }))
+  saveTextFileInExportDir = vi.fn(async (name: string, _text: string) => ({
+    ok: true,
+    path: 'D:/out/' + name,
+    error: '',
+  }))
   ;(globalThis as any).window = {
-    api: { fetchOnlineChapter, fetchOnlineMenus, legadoGetContent, readBookText, writeFile },
+    api: {
+      fetchOnlineChapter,
+      fetchOnlineMenus,
+      legadoGetContent,
+      readBookText,
+      saveTextFile,
+      saveTextFileInExportDir,
+    },
     utools: {
       dbStorage: {
         getItem: (k: string) => store.get(k),
         setItem: (k: string, v: any) => void store.set(k, v),
         removeItem: (k: string) => void store.delete(k),
       },
-      showSaveDialog,
     },
   }
 })
@@ -253,11 +268,9 @@ describe('exportTxt: text helpers', () => {
 })
 
 describe('exportTxt', () => {
-  it('uses batch cache when present → showSaveDialog → writeFile, no network', async () => {
+  it('uses batch cache when present → saveTextFile (preload dialog), no network', async () => {
     writeBatchCacheEntry('b1', 0, '第一章', '正文一')
     writeBatchCacheEntry('b1', 1, '第二章', '正文二')
-    showSaveDialog.mockReturnValue('D:/out/测试书.txt')
-    writeFile.mockReturnValue(true)
 
     const progress: any[] = []
     const res = await exportTxt(onlineBook(), { menus: menus.slice(0, 2), onProgress: (p) => progress.push(p) })
@@ -266,11 +279,11 @@ describe('exportTxt', () => {
     expect(res.path).toBe('D:/out/测试书.txt')
     expect(res).toMatchObject({ total: 2, fromCache: 2, fetched: 0, failed: 0 })
     expect(fetchOnlineChapter).not.toHaveBeenCalled()
-    expect(showSaveDialog).toHaveBeenCalledWith(
-      expect.objectContaining({ defaultPath: '测试书.txt', filters: [{ name: '文本文件', extensions: ['txt'] }] }),
-    )
     const expected = '第一章\n正文一\n\n第二章\n正文二'
-    expect(writeFile).toHaveBeenCalledWith('D:/out/测试书.txt', expected)
+    expect(saveTextFile).toHaveBeenCalledWith(
+      expected,
+      expect.objectContaining({ defaultName: '测试书.txt', kind: 'txt' }),
+    )
     expect(res.chars).toBe(expected.length)
     expect(progress[progress.length - 1]).toEqual({ done: 2, total: 2 })
   })
@@ -278,28 +291,26 @@ describe('exportTxt', () => {
   it('fetches chapters missing from the cache and writes them back into it', async () => {
     writeBatchCacheEntry('b1', 0, '第一章', '正文一')
     fetchOnlineChapter.mockResolvedValue({ title: '第二章', content: '正文二' })
-    showSaveDialog.mockReturnValue('C:/out.txt')
-    writeFile.mockReturnValue(true)
 
     const res = await exportTxt(onlineBook(), { menus: menus.slice(0, 2) })
     expect(res).toMatchObject({ ok: true, total: 2, fromCache: 1, fetched: 1, failed: 0 })
     expect(fetchOnlineChapter).toHaveBeenCalledTimes(1)
     expect(readBatchCacheEntry('b1', 1)?.content).toBe('正文二')
-    expect(writeFile).toHaveBeenCalledWith('C:/out.txt', '第一章\n正文一\n\n第二章\n正文二')
+    expect(saveTextFile).toHaveBeenCalledWith('第一章\n正文一\n\n第二章\n正文二', expect.objectContaining({ kind: 'txt' }))
   })
 
-  it('is canceled when showSaveDialog returns undefined and writes nothing', async () => {
+  it('is canceled when saveTextFile reports canceled and writes nothing', async () => {
     writeBatchCacheEntry('b1', 0, '第一章', '正文一')
-    showSaveDialog.mockReturnValue(undefined)
+    saveTextFile.mockResolvedValue({ ok: false, canceled: true, path: '', error: '' })
     const res = await exportTxt(onlineBook(), { menus: menus.slice(0, 1) })
     expect(res.canceled).toBe(true)
     expect(res.ok).toBe(false)
-    expect(writeFile).not.toHaveBeenCalled()
+    expect(saveTextFile).toHaveBeenCalledTimes(1)
   })
 
-  it('reports writeFile failure as an error', async () => {
+  it('reports saveTextFile failure as an error', async () => {
     writeBatchCacheEntry('b1', 0, '第一章', '正文一')
-    writeFile.mockReturnValue(false)
+    saveTextFile.mockResolvedValue({ ok: false, canceled: false, path: '', error: '写入文件失败' })
     const res = await exportTxt(onlineBook(), { menus: menus.slice(0, 1) })
     expect(res.ok).toBe(false)
     expect(res.error).toBe('写入文件失败')
@@ -311,14 +322,14 @@ describe('exportTxt', () => {
     const res = await exportTxt(book)
     expect(res.ok).toBe(true)
     expect(readBookText).toHaveBeenCalledWith(book)
-    expect(writeFile).toHaveBeenCalledWith('D:/out/测试书.txt', '整本正文')
+    expect(saveTextFile).toHaveBeenCalledWith('整本正文', expect.objectContaining({ kind: 'txt' }))
   })
 
   it('reports an error when no chapters can be exported', async () => {
     const res = await exportTxt(onlineBook(), { menus: [] })
     expect(res.ok).toBe(false)
     expect(res.error).toContain('目录')
-    expect(writeFile).not.toHaveBeenCalled()
+    expect(saveTextFile).not.toHaveBeenCalled()
   })
 
   it('stops when the signal is aborted and reports canceled without writing', async () => {
@@ -335,7 +346,7 @@ describe('exportTxt', () => {
     expect(res.canceled).toBe(true)
     expect(res.ok).toBe(false)
     expect(fetchOnlineChapter).toHaveBeenCalledTimes(1)
-    expect(writeFile).not.toHaveBeenCalled()
+    expect(saveTextFile).not.toHaveBeenCalled()
     expect(progress).toEqual([{ done: 1, total: 3 }])
   })
 })

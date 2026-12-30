@@ -1,4 +1,4 @@
-// 本地书籍导入：parseLocalBook → 写 uTools 附件 → 组装 Book → saveBook。
+// 本地书籍导入：preload 解析（pickLocalBooks / 已授权路径的 parseLocalBook）→ 写 uTools 附件 → 组装 Book → saveBook。
 import type { Book, ChapterItem, LocalParseResult } from '../shared/types'
 import { getIgnorePatterns, isIgnoredFileName } from './junkFilter'
 import { listBooks, saveBook } from './storage'
@@ -102,8 +102,18 @@ function writeAttachment(path: string, data: any, type: string): string | null {
   }
 }
 
-async function importOne(filePath: string): Promise<Book | null> {
-  const parsed = await window.api.parseLocalBook(filePath)
+export interface PickedLocalBookFile {
+  path: string
+  md5: string | null
+  result: LocalParseResult
+}
+
+async function importOne(
+  filePath: string,
+  prepared?: { parsed: LocalParseResult; md5?: string | null },
+): Promise<Book | null> {
+  // prepared：来自 preload 的 pickLocalBooks（已弹过文件选择框并解析）；否则按已授权路径解析（uTools 文件入口）
+  const parsed = prepared ? prepared.parsed : await window.api.parseLocalBook(filePath)
   if (!parsed.ok) {
     console.error('本地书解析失败:', filePath, parsed.error)
     recordImportError(`${fileName(filePath)}: ${parsed.error}`)
@@ -187,13 +197,8 @@ async function importOne(filePath: string): Promise<Book | null> {
     }
   }
 
-  let md5: string | null = null
-  try {
-    md5 = await window.api.getFileMd5(filePath)
-  } catch (e) {
-    console.error('getFileMd5 failed:', e)
-    recordImportError(`${fileName(filePath)}: getFileMd5 失败: ${errorMessage(e)}`)
-  }
+  // 文件 md5 由 preload 在解析已授权文件时一并计算（渲染层不再直接读文件）
+  const md5: string | null = prepared?.md5 ?? (parsed as any).md5 ?? null
 
   const book: Book = {
     id,
@@ -225,20 +230,25 @@ export interface ImportLocalPathsDetailedResult {
   skipped: string[]
 }
 
-/** importLocalPaths 的详细版：除成功导入的 Book 外，还带逐文件错误 */
-export async function importLocalPathsDetailed(paths: string[]): Promise<ImportLocalPathsDetailedResult> {
+interface ImportItem {
+  path: string
+  prepared?: { parsed: LocalParseResult; md5?: string | null }
+}
+
+async function runImport(items: ImportItem[]): Promise<ImportLocalPathsDetailedResult> {
   lastImportErrors = []
   lastImportSkipped = []
   const books: Book[] = []
   const patterns = getIgnorePatterns()
-  for (const p of paths || []) {
+  for (const item of items) {
+    const p = item.path
     // P0-1：`_tmp_*`、隐藏文件（.DS_Store 等）与已知缓存文件在导入层直接忽略
     if (isIgnoredFileName(fileName(String(p)), patterns)) {
       lastImportSkipped.push(String(p))
       continue
     }
     try {
-      const book = await importOne(p)
+      const book = await importOne(p, item.prepared)
       if (book) books.push(book)
     } catch (e) {
       console.error('importLocalPaths failed:', p, e)
@@ -246,6 +256,26 @@ export async function importLocalPathsDetailed(paths: string[]): Promise<ImportL
     }
   }
   return { books, errors: lastImportErrors.slice(), skipped: lastImportSkipped.slice() }
+}
+
+/** importLocalPaths 的详细版：除成功导入的 Book 外，还带逐文件错误 */
+export async function importLocalPathsDetailed(paths: string[]): Promise<ImportLocalPathsDetailedResult> {
+  return runImport((paths || []).map((p) => ({ path: String(p) })))
+}
+
+/**
+ * 导入 preload.pickLocalBooks 的结果（文件选择框已在 preload 内弹过并解析）。
+ * 渲染层只负责写 uTools 附件与保存书籍记录。
+ */
+export async function importPickedLocalBooks(
+  files: PickedLocalBookFile[],
+): Promise<ImportLocalPathsDetailedResult> {
+  return runImport(
+    (files || []).map((f) => ({
+      path: String(f.path),
+      prepared: { parsed: f.result, md5: f.md5 ?? null },
+    })),
+  )
 }
 
 /** 导入一批本地书籍路径，返回成功导入的 Book 列表 */

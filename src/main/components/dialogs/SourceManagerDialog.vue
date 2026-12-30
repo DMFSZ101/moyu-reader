@@ -30,12 +30,14 @@ const scriptReviewGroups = computed(() =>
   (scriptReview.value?.sources ?? []).map((s) => ({
     source_name: s.source_name,
     pieces: collectSourceScripts(s),
+    path: s.legado_js_path || '',
+    hash: s.legado_js_hash || '',
   })),
 )
 
-/** httpGet 还没（window.api 还没有 httpGet）→ 测速显示未测，不崩 */
-const hasHttpGet = computed(
-  () => typeof (window as unknown as { api?: { httpGet?: unknown } }).api?.httpGet === 'function',
+/** 书源测速能力（preload.testBookSource：只请求已导入书源的 source_url）没准备好 → 测速显示未测，不崩 */
+const hasTestCapability = computed(
+  () => typeof (window as unknown as { api?: { testBookSource?: unknown } }).api?.testBookSource === 'function',
 )
 
 /** 有没有测过（ok / fail / testing 任一）—— 全「未测」时给一条下一步引导。 */
@@ -166,17 +168,23 @@ function isLegadoJs(s: BookSource): boolean {
   return s.type === 'legado-js'
 }
 
-/** 读用户目录（~/.moyu-reader/legado-js）的 .js 文件 → type:'legado-js' 书源（只读本地文件，不读 URL） */
+/** 载入 Legado JS 书源：由 preload 自己弹目录选择框，只读用户选中的目录里的 .js 文件 */
 async function loadLegado(): Promise<void> {
-  const api = (window as unknown as { api?: { loadLegadoSources?: (options?: { dir?: string }) => Promise<BookSource[]> } }).api
+  const api = (window as unknown as { api?: { loadLegadoSources?: () => Promise<{ ok: boolean; canceled?: boolean; error?: string; sources: BookSource[] }> } }).api
   if (typeof api?.loadLegadoSources !== 'function') {
     notice.value = '当前环境不支持 Legado JS 书源加载（window.api.loadLegadoSources 不可用）'
     return
   }
   try {
-    const list = await api.loadLegadoSources()
+    const res = await api.loadLegadoSources()
+    if (res && res.canceled) return
+    if (res && res.ok === false) {
+      notice.value = '读取 Legado JS 书源失败：' + String(res.error || '未知错误')
+      return
+    }
+    const list = res && Array.isArray(res.sources) ? res.sources : []
     if (!list || !list.length) {
-      notice.value = '没有找到 Legado JS 书源：把 .js 文件放进用户目录 ~/.moyu-reader/legado-js 再试。'
+      notice.value = '所选目录里没有找到 .js 书源文件。'
       return
     }
     // 不直接启用：先把脚本原文展示给用户，确认后才写入书源列表
@@ -193,16 +201,20 @@ async function testOne(s: BookSource): Promise<void> {
     tests.value = { ...tests.value, [s.source_name]: { status: 'unavailable' } }
     return
   }
-  if (!hasHttpGet.value) {
+  if (!hasTestCapability.value) {
     tests.value = { ...tests.value, [s.source_name]: { status: 'unavailable' } }
     return
   }
   tests.value = { ...tests.value, [s.source_name]: { status: 'testing' } }
-  const api = (window as unknown as { api: { httpGet: (url: string) => Promise<unknown> } }).api
-  const t0 = performance.now()
+  const api = (window as unknown as { api: { testBookSource: (name: string) => Promise<{ ok: boolean; ms?: number; error?: string }> } }).api
   try {
-    await api.httpGet(s.source_url)
-    tests.value = { ...tests.value, [s.source_name]: { status: 'ok', ms: Math.round(performance.now() - t0) } }
+    // 审核整改：测速只请求已导入书源的 source_url（测试请求由 preload 发起，渲染层不传 URL）
+    const res = await api.testBookSource(s.source_name)
+    if (res && res.ok) {
+      tests.value = { ...tests.value, [s.source_name]: { status: 'ok', ms: Math.round(Number(res.ms) || 0) } }
+    } else {
+      tests.value = { ...tests.value, [s.source_name]: { status: 'fail' } }
+    }
   } catch {
     tests.value = { ...tests.value, [s.source_name]: { status: 'fail' } }
   }
@@ -210,8 +222,8 @@ async function testOne(s: BookSource): Promise<void> {
 
 async function testAll(): Promise<void> {
   if (!sources.value.length) return
-  if (!hasHttpGet.value) {
-    notice.value = '当前环境没有 HTTP 能力（window.api.httpGet 不可用），测速不可用。'
+  if (!hasTestCapability.value) {
+    notice.value = '当前环境没有书源测速能力（window.api.testBookSource 不可用），测速不可用。'
     return
   }
   notice.value = ''
@@ -328,6 +340,8 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
         </p>
         <div v-for="g in scriptReviewGroups" :key="g.source_name" class="sr-group">
           <div class="sr-name">{{ g.source_name }}</div>
+          <div v-if="g.path" class="sr-meta">来源文件：<code>{{ g.path }}</code></div>
+          <div v-if="g.hash" class="sr-meta">脚本 SHA-256：<code>{{ g.hash }}</code></div>
           <div v-for="p in g.pieces" :key="p.field" class="sr-piece">
             <code>{{ p.field }}</code>
             <pre>{{ p.code }}</pre>

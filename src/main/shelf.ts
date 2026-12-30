@@ -2,7 +2,7 @@
 import type { Book } from '../shared/types'
 import { getBookProgress, isLocalBook } from './bookProgress'
 import { getBook, removeBook, saveBook } from './storage'
-import { exportTxt, exportTxtFileName } from './batchCache'
+import { exportTxt } from './batchCache'
 
 export type BookSortMode = 'default' | 'recent' | 'chars' | 'progress' | 'title'
 
@@ -157,14 +157,13 @@ export interface BatchExportResult {
 
 /** 批量导出 TXT 到 dir（每本「书名.txt」，同名单本覆盖）。 */
 export async function batchExportBooks(books: Book[], dir: string): Promise<BatchExportResult> {
-  const sep = dir.includes('\\') ? '\\' : '/'
-  const base = dir.replace(/[\\/]+$/, '')
+  const base = String(dir || '').replace(/[\\/]+$/, '')
   let ok = 0
   let failed = 0
   for (const book of books) {
     try {
-      const savePath = `${base}${sep}${exportTxtFileName(book.name)}`
-      const res = await exportTxt(book, { savePath })
+      // 实际写入目录由 preload 的目录对话框白名单约束（这里只要求写到该目录）
+      const res = await exportTxt(book, { intoExportDir: true })
       if (res.ok) ok++
       else failed++
     } catch (e) {

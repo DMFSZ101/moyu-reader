@@ -37,14 +37,16 @@ describe('ImportButton.vue visible import error state', () => {
     expect(src).toContain('imported.length === 0')
   })
 
-  it('has a utools.showOpenDialog fallback when window.utools is missing', () => {
-    expect(src).toContain('utoolsShowOpenDialog')
-    expect(src).toContain('(globalThis as any).utools')
+  it('asks preload to pick local books (dialog + read live in preload, renderer passes no path)', () => {
+    expect(src).toContain('pickLocalBooks')
+    expect(src).toContain('window as any).api')
+    expect(src).not.toContain('showOpenDialog')
+    expect(src).not.toContain('utoolsShowOpenDialog')
   })
 
-  it('appends per-file getLastImportErrors details and writes the temp log', () => {
+  it('appends per-file getLastImportErrors details and writes the temp log via the fixed-name preload method', () => {
     expect(src).toContain('getLastImportErrors')
-    expect(src).toContain('writeTempLog')
-    expect(src).toContain('IMPORT_ERROR_LOG_FILE')
+    expect(src).toContain('writeImportErrorLog')
+    expect(src).not.toContain('writeTempLog')
   })
 })

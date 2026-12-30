@@ -121,11 +121,11 @@ export interface LegadoConfig {
   url: string
 }
 
-/** preload parseLocalBook 的返回 */
+/** preload parseLocalBook 的返回（ok 时附带文件 md5，由 preload 对已授权路径计算） */
 export type LocalParseResult =
-  | { ok: true; format: 'txt'; text: string }
-  | { ok: true; format: 'epub'; text: string; chapters: { title: string; index: number }[]; cover?: number[] }
-  | { ok: true; format: 'mobi'; text: string; cover?: number[] }
+  | { ok: true; format: 'txt'; text: string; md5?: string | null }
+  | { ok: true; format: 'epub'; text: string; chapters: { title: string; index: number }[]; cover?: number[]; md5?: string | null }
+  | { ok: true; format: 'mobi'; text: string; cover?: number[]; md5?: string | null }
   | { ok: false; error: string }
 
 export const DEFAULT_READER_CONFIG: ReaderConfig = {
@@ -184,17 +184,29 @@ export const DEFAULT_LEGADO_CONFIG: LegadoConfig = {
 
 /** preload（window.api）暴露给渲染层的 API 契约 */
 export interface PreloadApi {
-  // ---- 本地文件 ----
-  fileExists(path: string): boolean
-  getFileMd5(path: string): Promise<string | null>
-  /** 解析本地书籍文件（txt / epub / mobi）→ 全文 + 可选章节/封面 */
+  // ---- 本地文件（路径只来自 preload 自己的对话框 / uTools 文件入口）----
+  /** preload 自己弹文件选择框并解析本次选中的文件 → 解析结果 + md5 */
+  pickLocalBooks(): Promise<{
+    ok: boolean
+    canceled: boolean
+    error?: string
+    files: { path: string; md5: string | null; result: LocalParseResult }[]
+  }>
+  /** 解析已授权路径（文件对话框选中的，或 uTools 文件入口 onPluginEnter 传入的）→ 全文 + 可选章节/封面 + md5 */
   parseLocalBook(path: string): Promise<LocalParseResult>
   /** 从 utools.db 附件重建本地书全文（book.path = 'reader/<id>/content0,...'） */
   readBookText(book: Pick<Book, 'type' | 'path'>): Promise<string | null>
-  /** 写文本文件（导出 TXT 用）；成功 true，失败 false */
-  writeFile(path: string, text: string): boolean
-  /** 写临时诊断日志到 os.tmpdir()/<name>（覆盖写，utf8）；成功 true，失败 false */
-  writeTempLog(name: string, text: string): boolean
+  /** preload 自己弹保存框并写入文本（导出 TXT / 导出备份 / 导出书单） */
+  saveTextFile(
+    text: string,
+    opts?: { title?: string; defaultName?: string; kind?: 'txt' | 'json' },
+  ): Promise<{ ok: boolean; canceled: boolean; path: string; error: string }>
+  /** preload 自己弹目录选择框（批量导出 TXT）→ 返回目录（之后只能写入该目录内） */
+  pickExportDirectory(): Promise<string | null>
+  /** 写入上一步选中的导出目录（只接受单个文件名，不能带路径分隔符 / ..） */
+  saveTextFileInExportDir(fileName: string, text: string): Promise<{ ok: boolean; path: string; error: string }>
+  /** 写固定文件名的导入诊断日志到 os.tmpdir()（不接受调用方传入文件名/路径） */
+  writeImportErrorLog(text: string): boolean
 
   // ---- 在线书源引擎 ----
   searchOnline(keyword: string, sources: BookSource[]): Promise<SearchResultItem[]>
@@ -205,12 +217,13 @@ export interface PreloadApi {
     menus?: ChapterItem[],
   ): Promise<{ title?: string; content?: string } | null>
   fetchOnlineMenus(book: Book): Promise<ChapterItem[] | null>
-  getImageData(url: string): Promise<number[] | null>
-  getImageUrl(search: { url: string; source: BookSource }): Promise<string | null>
-  httpGet(url: string, timeout?: number): Promise<string>
   clearMenuCache(): void
-  /** Legado JS 书源：只读用户本地目录的 .js 文件 → type:'legado-js' 书源列表 */
-  loadLegadoSources(options?: { dir?: string }): Promise<BookSource[]>
+  /** 书源测速：只请求已导入书源的 source_url（不接受任意 URL） */
+  testBookSource(sourceName: string): Promise<{ ok: boolean; ms: number; status?: number; error?: string }>
+  /** 从地址导入书源 JSON（只接受公网 http(s) + JSON 数组） */
+  importSourceFromUrl(url: string): Promise<{ ok: boolean; sources?: unknown[]; error?: string }>
+  /** Legado JS 书源：preload 自己弹目录选择框，只读用户选中目录里的 .js 文件 */
+  loadLegadoSources(): Promise<{ ok: boolean; canceled?: boolean; error?: string; sources: BookSource[] }>
 
   // ---- Legado (阅读) 服务 ----
   legadoGetBookshelf(cfg: Pick<LegadoConfig, 'type' | 'accessToken' | 'url'>): Promise<any[] | null>
