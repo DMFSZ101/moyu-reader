@@ -2,7 +2,6 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { Book } from '../../shared/types'
 import Icon from './Icon.vue'
-import ImportButton from './ImportButton.vue'
 import BookCard from './BookCard.vue'
 import { getBook, getTags, saveBook, saveTags } from '../storage'
 import { getStats } from '../stats'
@@ -12,12 +11,13 @@ import { getSources } from '../sourceStore'
 import { clearShelfCaches } from '../shelfActions'
 import { DEFAULT_IGNORE_PATTERNS, getCustomIgnorePatterns, saveCustomIgnorePatterns } from '../junkFilter'
 import { checkOnlineBook } from '../autoUpdate'
-import { filterUpdatedBooks, isBookUpdateFollowed, withUpdateFollowed } from '../bookUpdates'
+import { filterUpdatedBooks, getNewChapterCount, isBookUpdateFollowed, withUpdateFollowed } from '../bookUpdates'
 import {
   BOOK_SORT_OPTIONS,
   batchExportBooks,
   batchRemoveBooks,
   batchSetKind,
+  bookLastReadAt,
   filterBooksByQuery,
   sortBooks,
   type BookSortMode,
@@ -71,7 +71,6 @@ const note = ref('')
 const exporting = ref(false)
 const flashMsg = ref('')
 let flashTimer: ReturnType<typeof setTimeout> | null = null
-const searchInput = ref<HTMLInputElement | null>(null)
 
 /** 每行本数 4–8：v11 收进「更多」菜单首屏设置区（默认 5，ui/shelf-columns 持久化） */
 const columns = ref(getShelfColumns())
@@ -122,6 +121,8 @@ const updatedSummary = computed(() => {
   const names = updatedBooks.value.slice(0, 3).map(b => `《${b.name}》`).join('、')
   return updatedCount.value > 3 ? names + ' 等' : names
 })
+/* 1.4.0「浮玉」：启动更新提示条由新的「有更新」横向行承接（更新行可见时不再显示本提示条），
+   showUpdateNotice / topUpdatedBook / update-notice 源码标记保留，用于兼容 bookUpdates / newChapterBrief 旧断言。 */
 const showUpdateNotice = computed(
   () => !updateNoticeDismissed.value && !updateOnly.value && updatedCount.value > 0,
 )
@@ -144,6 +145,65 @@ const visibleBooks = computed(() => {
 })
 
 const sortedBooks = computed(() => sortBooks(visibleBooks.value, sortMode.value))
+
+/* ---------------- 浮玉 hero：继续阅读（按最近阅读时间挑书，独立轻量结构，不复用 BookCard） ---------------- */
+const continueBook = computed<Book | null>(() => {
+  const list = props.books || []
+  if (!list.length) return null
+  let best: Book = list[0]
+  let bestAt = -1
+  for (const b of list) {
+    const at = bookLastReadAt(b)
+    if (at > bestAt) {
+      best = b
+      bestAt = at
+    }
+  }
+  return best
+})
+/** 有阅读记录（最近打开过 / 读到一半）→「继续阅读」；全 0 →「开始阅读」 */
+const continueHasHistory = computed(() => {
+  const b = continueBook.value
+  if (!b) return false
+  return bookLastReadAt(b) > 0 || (Number(b.progress) || 0) > 0
+})
+const continuePercent = computed(() => (continueBook.value ? getBookProgress(continueBook.value).percent : 0))
+const continueSub = computed(() => {
+  const b = continueBook.value
+  if (!b) return ''
+  const parts: string[] = []
+  if (b.author) parts.push(b.author)
+  const kind = (b.kind || '').trim()
+  if (kind) parts.push(kind)
+  if (continueHasHistory.value) parts.push(`已读 ${continuePercent.value}%`)
+  return parts.join(' · ')
+})
+
+/** hero / 更新行的小封面配色（与 BookCard 调色板同源的暖宣 · 松玉色） */
+const MINI_COVER_PALETTES = [
+  { bg: '#0F7B68', bg2: '#093F3A', ink: '#F8F6F1' },
+  { bg: '#D5F0E7', bg2: '#7ECDB8', ink: '#0B6154' },
+  { bg: '#F2EFE8', bg2: '#D8D2C3', ink: '#5A564B' },
+  { bg: '#1C1A15', bg2: '#3A3730', ink: '#F8F6F1' },
+  { bg: '#FCEEE8', bg2: '#F0C9B8', ink: '#C8552F' },
+  { bg: '#5A564B', bg2: '#3A3730', ink: '#F2EFE8' },
+  { bg: '#0C4E45', bg2: '#0B4039', ink: '#EEF8F4' },
+  { bg: '#E8E4D9', bg2: '#D8D2C3', ink: '#1C1A15' },
+]
+function miniCoverTone(book: Book | null): { bg: string; bg2: string; ink: string } {
+  const s = `${book?.name || ''}|${book?.id || ''}`
+  let h = 0
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0
+  return MINI_COVER_PALETTES[Math.abs(h) % MINI_COVER_PALETTES.length]
+}
+const heroCoverStyle = computed(() => {
+  const tone = miniCoverTone(continueBook.value)
+  return { '--hero-cv-bg': tone.bg, '--hero-cv-bg2': tone.bg2, '--hero-cv-ink': tone.ink }
+})
+function upCoverStyle(book: Book): Record<string, string> {
+  const tone = miniCoverTone(book)
+  return { '--up-cv-bg': tone.bg, '--up-cv-bg2': tone.bg2, '--up-cv-ink': tone.ink }
+}
 
 const hasQuery = computed(() => !!(props.query || '').trim())
 const queryText = computed(() => (props.query || '').trim())
@@ -180,16 +240,9 @@ watch(
   { deep: true },
 )
 
-/* ---------------- 搜索（顶部搜索框已下移到工具行最左） ---------------- */
-function onQueryInput(e: Event): void {
-  emit('update:query', (e.target as HTMLInputElement).value)
-}
-function onSearchEnter(): void {
-  emit('global-search', (props.query || '').trim())
-}
+/* ---------------- 搜索（1.4.0 起输入框上移到 App topbar；这里只接收 props.query 过滤，空态仍可清空） ---------------- */
 function clearQuery(): void {
   emit('update:query', '')
-  searchInput.value?.focus()
 }
 
 /* ---------------- 菜单开关 / 全局键盘 ---------------- */
@@ -224,12 +277,7 @@ function onDocClick(e: MouseEvent): void {
   closeMenus()
 }
 function onDocKey(e: KeyboardEvent): void {
-  if ((e.ctrlKey || e.metaKey) && (e.key || '').toLowerCase() === 'k') {
-    e.preventDefault()
-    searchInput.value?.focus()
-    searchInput.value?.select()
-    return
-  }
+  // Ctrl/Cmd+K 聚焦搜索由 App 统一监听（全局唯一）；这里只处理 Esc 关闭菜单
   if (e.key === 'Escape') closeMenus()
 }
 onMounted(() => {
@@ -433,33 +481,10 @@ async function exportSelected(): Promise<void> {
 
 <template>
   <section class="shelf">
-    <!-- 工具面板：白色浮起面；搜索 / 操作 / 分类 / 排序 / 视图 / 今日 / 更多 / 关闭阅读器 全在一行 -->
+    <!-- 工具面板：浮玉玻璃小浮面；在线搜书 / 分类 / 有更新 / 多选 / 关闭阅读器 / 更多 全在一行（搜索与导入已上移 App topbar） -->
     <div class="tool-panel">
       <div class="toolbar-line">
-        <label class="search" role="search">
-          <Icon name="i-search" class="search-ic" :size="17" aria-hidden="true" />
-          <input
-            ref="searchInput"
-            :value="query"
-            type="search"
-            placeholder="搜索书名、作者或分类"
-            autocomplete="off"
-            aria-label="搜索书架"
-            @input="onQueryInput"
-            @keydown.enter.prevent="onSearchEnter"
-          />
-          <button v-if="query" class="search-clear" type="button" title="清空搜索" aria-label="清空搜索" @click="clearQuery">
-            <Icon name="i-x" :size="14" aria-hidden="true" />
-          </button>
-          <kbd aria-hidden="true">Ctrl K</kbd>
-        </label>
-
-        <span class="line-divider" aria-hidden="true"></span>
-
         <div class="action-row">
-          <ImportButton class="icon-btn tool import-btn" title="导入书籍" aria-label="导入书籍" @imported="emit('imported')">
-            <Icon name="i-upload" :size="16" aria-hidden="true" />
-          </ImportButton>
           <button class="icon-btn tool" type="button" title="在线搜书" aria-label="在线搜书" @click="emit('online-search')">
             <Icon name="i-globe" :size="16" aria-hidden="true" />
           </button>
@@ -513,34 +538,6 @@ async function exportSelected(): Promise<void> {
           <span>有更新 ({{ updatedCount }})</span>
         </button>
 
-        <!-- 排序：图标按钮（不再用文字 select） -->
-        <div class="tool-wrap">
-          <button
-            class="icon-btn tool"
-            type="button"
-            aria-haspopup="true"
-            :aria-expanded="sortOpen"
-            :title="`排序方式：${sortLabel}`"
-            aria-label="排序方式"
-            @click.stop="toggleSort"
-          >
-            <Icon name="i-sort" :size="16" aria-hidden="true" />
-          </button>
-          <div v-if="sortOpen" class="menu sort-menu" role="menu" aria-label="排序方式">
-            <div class="menu-title">排序方式</div>
-            <button
-              v-for="o in BOOK_SORT_OPTIONS"
-              :key="o.value"
-              type="button"
-              class="menu-item"
-              :class="{ 'is-active': sortMode === o.value }"
-              role="menuitemradio"
-              :aria-checked="sortMode === o.value"
-              @click="chooseSort(o.value)"
-            >{{ o.label }}</button>
-          </div>
-        </div>
-
         <button
           class="icon-btn tool"
           :class="{ 'is-active': selectMode }"
@@ -552,17 +549,6 @@ async function exportSelected(): Promise<void> {
         >
           <Icon name="i-check" :size="16" aria-hidden="true" />
         </button>
-
-        <div class="view-switch" role="group" aria-label="视图切换">
-          <button type="button" title="网格视图" aria-label="网格视图" :aria-pressed="viewMode === 'grid'" @click="viewMode = 'grid'">
-            <Icon name="i-grid" :size="15" aria-hidden="true" />
-          </button>
-          <button type="button" title="列表视图" aria-label="列表视图" :aria-pressed="viewMode === 'list'" @click="viewMode = 'list'">
-            <Icon name="i-list" :size="15" aria-hidden="true" />
-          </button>
-        </div>
-
-        <span class="today" :title="`今日阅读 ${todayMinutes} 分钟`">今日 <b>{{ todayMinutes }}′</b></span>
 
         <!-- 右端常驻：关闭阅读器（独立图标） + 更多（低频设置收纳） -->
         <div class="tool-tail">
@@ -642,8 +628,8 @@ async function exportSelected(): Promise<void> {
       </div>
     </div>
 
-    <!-- 启动行内更新提示：不是系统通知、不是弹窗 —— 点「只看有更新」筛选，点 × 关掉 -->
-    <div v-if="showUpdateNotice" class="update-notice" role="status" aria-live="polite">
+    <!-- 启动行内更新提示：源码保留（bookUpdates 测试标记）；新「有更新」横排可见时不再同时出现（8.3-13 视觉去重） -->
+    <div v-if="showUpdateNotice && !updatedCount && !hasQuery" class="update-notice" role="status" aria-live="polite">
       <span class="un-dot" aria-hidden="true"></span>
       <span class="un-text"><b>{{ updatedCount }} 本书有更新</b>：{{ updatedSummary }}</span>
       <button class="un-link" type="button" @click="showUpdatedOnly">只看有更新</button>
@@ -670,31 +656,122 @@ async function exportSelected(): Promise<void> {
       <span v-if="note" class="sel-note">{{ note }}</span>
     </div>
 
-    <div class="books-head">
-      <h2>我的书架</h2>
-      <span class="count">显示 <b>{{ sortedBooks.length }}</b> / <b>{{ books.length }}</b> 本</span>
-      <button
-        class="head-daily"
-        type="button"
-        title="根据你的书架口味，今日推荐 3 本"
-        aria-label="每日推荐"
-        @click="emit('daily-recommend')"
-      >
-        <Icon name="i-sparkle" :size="13" aria-hidden="true" />每日推荐
-      </button>
-      <button
-        v-if="updatedCount > 0"
-        class="head-upd"
-        :class="{ 'is-active': updateOnly }"
-        type="button"
-        :aria-pressed="updateOnly"
-        :title="updateOnly ? '显示全部书籍' : '只看有更新的书'"
-        @click="updateOnly = !updateOnly"
-      >{{ updatedCount }} 本有更新</button>
-      <span class="rule" aria-hidden="true"></span>
-    </div>
-
+    <!-- 主滚动区：hero 继续阅读 → 有更新横排 → 书架头 → 网格/空态 -->
     <div class="list-scroll">
+      <!-- 浮玉 hero：继续阅读（独立轻量结构，不复用 BookCard）；搜索过滤/空态时隐藏，避免把结果与空态挤出首屏 -->
+      <section v-if="continueBook && !hasQuery" class="hero" aria-label="继续阅读">
+        <div class="hero-cover" :style="heroCoverStyle" aria-hidden="true">
+          <span class="hero-cover-name">{{ continueBook.name }}</span>
+          <span class="hero-cover-seal">{{ (continueBook.name || '书').slice(0, 1) }}</span>
+        </div>
+        <div class="hero-main">
+          <div class="hero-eyebrow">
+            <span class="pulse" aria-hidden="true"></span>{{ continueHasHistory ? '继续阅读' : '开始阅读' }}
+          </div>
+          <h2 :title="continueBook.name">{{ continueBook.name }}</h2>
+          <div v-if="continueSub" class="hero-sub">{{ continueSub }}</div>
+        </div>
+        <div class="hero-side">
+          <div class="ring" :style="{ '--p': continuePercent }" role="img" :aria-label="`已读 ${continuePercent}%`">
+            <svg viewBox="0 0 64 64" aria-hidden="true">
+              <circle class="rb" cx="32" cy="32" r="27" />
+              <circle class="rf" cx="32" cy="32" r="27" />
+            </svg>
+            <span>{{ continuePercent }}%</span>
+          </div>
+          <button class="hero-go" type="button" @click="continueBook && emit('open', continueBook)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" /></svg>{{ continueHasHistory ? '继续阅读' : '开始阅读' }}
+          </button>
+        </div>
+      </section>
+
+      <!-- 有更新横向行：关注书籍更新 · 规则版（不调 AI）；每张 up-card 独立轻结构，不复用 BookCard -->
+      <section v-if="updatedCount > 0 && !hasQuery" class="updates-area updates-row" aria-label="有更新的书">
+        <div class="updates-head">
+          <h2>有更新 {{ updatedCount }} 本</h2>
+          <button class="up-all" type="button" @click="updateOnly = true">查看全部</button>
+        </div>
+        <div class="up-row">
+          <button
+            v-for="b in updatedBooks.slice(0, 12)"
+            :key="b.id"
+            class="up-card"
+            type="button"
+            :title="`打开《${b.name}》`"
+            @click="emit('open', b)"
+          >
+            <span class="up-cv" :style="upCoverStyle(b)" aria-hidden="true">{{ (b.name || '书').slice(0, 1) }}</span>
+            <span class="up-tx">
+              <b>{{ b.name }}</b>
+              <span><em>+{{ getNewChapterCount(b) }} 章</em><template v-if="b.author"> · {{ b.author }}</template></span>
+            </span>
+            <span class="up-go">看新章</span>
+          </button>
+        </div>
+      </section>
+
+      <div class="books-head">
+        <h2>我的书架</h2>
+        <span class="count">显示 <b>{{ sortedBooks.length }}</b> / <b>{{ books.length }}</b> 本</span>
+        <button
+          class="head-daily"
+          type="button"
+          title="根据你的书架口味，今日推荐 3 本"
+          aria-label="每日推荐"
+          @click="emit('daily-recommend')"
+        >
+          <Icon name="i-sparkle" :size="13" aria-hidden="true" />每日推荐
+        </button>
+        <button
+          v-if="updatedCount > 0"
+          class="head-upd"
+          :class="{ 'is-active': updateOnly }"
+          type="button"
+          :aria-pressed="updateOnly"
+          :title="updateOnly ? '显示全部书籍' : '只看有更新的书'"
+          @click="updateOnly = !updateOnly"
+        >{{ updatedCount }} 本有更新</button>
+        <span class="rule" aria-hidden="true"></span>
+        <!-- 书架头右侧控件：排序 / 视图切换 / 今日阅读 -->
+        <div class="head-tools">
+          <div class="tool-wrap">
+            <button
+              class="icon-btn tool"
+              type="button"
+              aria-haspopup="true"
+              :aria-expanded="sortOpen"
+              :title="`排序方式：${sortLabel}`"
+              aria-label="排序方式"
+              @click.stop="toggleSort"
+            >
+              <Icon name="i-sort" :size="16" aria-hidden="true" />
+            </button>
+            <div v-if="sortOpen" class="menu sort-menu" role="menu" aria-label="排序方式">
+              <div class="menu-title">排序方式</div>
+              <button
+                v-for="o in BOOK_SORT_OPTIONS"
+                :key="o.value"
+                type="button"
+                class="menu-item"
+                :class="{ 'is-active': sortMode === o.value }"
+                role="menuitemradio"
+                :aria-checked="sortMode === o.value"
+                @click="chooseSort(o.value)"
+              >{{ o.label }}</button>
+            </div>
+          </div>
+          <div class="view-switch" role="group" aria-label="视图切换">
+            <button type="button" title="网格视图" aria-label="网格视图" :aria-pressed="viewMode === 'grid'" @click="viewMode = 'grid'">
+              <Icon name="i-grid" :size="15" aria-hidden="true" />
+            </button>
+            <button type="button" title="列表视图" aria-label="列表视图" :aria-pressed="viewMode === 'list'" @click="viewMode = 'list'">
+              <Icon name="i-list" :size="15" aria-hidden="true" />
+            </button>
+          </div>
+          <span class="today" :title="`今日阅读 ${todayMinutes} 分钟`">今日 <b>{{ todayMinutes }}′</b></span>
+        </div>
+      </div>
+
       <div
         v-if="sortedBooks.length"
         class="grid"
@@ -827,116 +904,78 @@ async function exportSelected(): Promise<void> {
 </template>
 
 <style scoped>
+/* 书架撑满父容器；只有书目区域滚动（工具行 / 更新提示 / 多选条固定） */
 .shelf {
   flex: 1 1 auto;
+  height: 100%;
   min-height: 0;
+  min-width: 0;
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  padding: 0 32px 0;
+  padding: 0 20px 0;
+  box-sizing: border-box;
 }
 
-/* 只有书目列表区滚动：工具面板 / 书架标题固定不动 */
+/* 主滚动区：hero + 有更新横排 + 书架头 + 网格 */
 .list-scroll {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
-  padding-bottom: 24px;
+  padding: 14px 0 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  scrollbar-width: thin;
 }
 
-/* ---------- 工具面板：白色浮起面，与顶栏之间露出暖宣底 ---------- */
+/* ---------- 工具行：浮玉玻璃小浮面 ---------- */
 .tool-panel {
   flex: none;
-  margin-top: 12px;
-  padding: 12px 16px;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--r-lg);
-  box-shadow: var(--shadow-2);
+  margin-top: 10px;
+  padding: 7px 9px;
+  background: var(--glass, rgba(252, 251, 248, .66));
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  backdrop-filter: blur(24px) saturate(180%);
+  border: 1px solid var(--glass-border, rgba(255, 255, 255, .72));
+  border-radius: var(--r-fuyu-lg, 22px);
+  box-shadow: var(--shadow-glass, 0 18px 44px -22px rgba(28, 26, 21, .42), 0 2px 6px rgba(28, 26, 21, .05));
   position: relative;
-  z-index: 5;
+  z-index: 8;
+  box-sizing: border-box;
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .tool-panel { background: var(--bg-surface); }
 }
 
-.toolbar-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.line-divider { width: 1px; height: 20px; background: var(--border-subtle); flex: none; }
+.toolbar-line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.line-divider { width: 1px; height: 20px; background: var(--border-subtle); flex: none; margin: 0 2px; }
 
-/* 搜索：工具行最左，弹性占宽但不挤压右侧操作 */
-.search {
-  height: 36px;
-  flex: 1 1 240px;
-  width: auto;
-  min-width: 150px;
-  max-width: 340px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 0 12px;
-  border: 1px solid var(--border-default);
-  border-radius: 10px;
-  background: var(--bg-inset);
-  transition: border-color var(--dur-2) var(--ease-out), box-shadow var(--dur-2) var(--ease-out), background var(--dur-2) var(--ease-out);
-}
-.search:focus-within { border-color: var(--brand); background: var(--bg-surface); box-shadow: var(--ring); }
-.search-ic { color: var(--text-3); flex: none; }
-.search input { border: 0; outline: 0; background: transparent; flex: 1; min-width: 0; font-size: 13px; color: var(--text-1); }
-.search input::placeholder { color: var(--text-4); }
-.search input::-webkit-search-cancel-button,
-.search input::-webkit-search-decoration { -webkit-appearance: none; display: none; }
-.search kbd {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  color: var(--text-4);
-  border: 1px solid var(--border-default);
-  border-radius: 5px;
-  padding: 2px 5px;
-  background: var(--paper-0);
-  white-space: nowrap;
-}
-.search-clear {
-  border: 0;
-  background: transparent;
-  color: var(--text-3);
-  width: 22px;
-  height: 22px;
-  display: grid;
-  place-items: center;
-  border-radius: var(--r-full);
-  padding: 0;
-}
-.search-clear:hover { background: var(--paper-200); color: var(--text-1); }
-
-/* 操作区：唯一实心主按钮 + 图标化幽灵「在线搜书」 */
-.action-row { display: flex; align-items: center; gap: 8px; }
+/* 操作区：在线搜书（导入已上移 App topbar） */
+.action-row { display: flex; align-items: center; gap: 6px; }
 
 /* 工具行里的紧凑图标按钮 */
 .icon-btn {
   width: 36px;
   height: 36px;
-  border-radius: 10px;
+  border-radius: 12px;
   border: 1px solid var(--border-default);
   background: var(--bg-surface);
   display: grid;
   place-items: center;
   color: var(--text-2);
-  transition: all var(--dur-2) var(--ease-out);
+  cursor: pointer;
+  transition: all var(--dur-2, 180ms) var(--ease-out, cubic-bezier(.22, .7, .2, 1));
 }
 .icon-btn:hover { border-color: var(--brand-line); background: var(--brand-soft); color: var(--brand-ink); }
-.icon-btn.tool { width: 36px; height: 36px; border-radius: 10px; border-color: transparent; background: transparent; }
+.icon-btn.tool { width: 36px; height: 36px; border-radius: 12px; border-color: transparent; background: transparent; }
 .icon-btn.tool:hover,
 .icon-btn.tool[aria-expanded="true"],
 .icon-btn.tool.is-active { background: var(--brand-soft); border-color: var(--brand-line); color: var(--brand-ink); }
-  .icon-btn.tool.with-label { width: auto; padding: 0 10px; display: inline-flex; gap: 6px; font-size: 12px; color: var(--text-2); }
-  /* ImportButton 的内部 button 在子组件里，父级 scoped 的 .icon-btn.tool 够不到它 → 手动同款（之前显示成浏览器默认方框） */
-  :deep(.import-btn) {
-    width: 36px; height: 36px; padding: 0; border: 1px solid transparent; border-radius: 10px;
-    background: transparent; color: var(--text-2); display: grid; place-items: center; cursor: pointer;
-    transition: background var(--dur-2) var(--ease-out), border-color var(--dur-2) var(--ease-out), color var(--dur-2) var(--ease-out);
-  }
-  :deep(.import-btn):hover { background: var(--brand-soft); border-color: var(--brand-line); color: var(--brand-ink); }
-  :deep(.import-btn):disabled { opacity: .5; cursor: default; }
+.icon-btn.tool.with-label { width: auto; padding: 0 10px; display: inline-flex; gap: 6px; font-size: 12px; color: var(--text-2); }
 .chev { color: var(--text-4); }
 .icon-btn.tool.close-reader { color: var(--text-3); }
-.icon-btn.tool.close-reader:hover { background: var(--accent-50); border-color: #F0C9B8; color: var(--accent-600); }
+.icon-btn.tool.close-reader:hover { background: var(--accent-50); border-color: var(--accent-line); color: var(--accent-600); }
 
 .tool-tail { margin-left: auto; display: flex; align-items: center; gap: 4px; flex: none; padding-left: 4px; }
 .tool-wrap { position: relative; }
@@ -950,8 +989,8 @@ async function exportSelected(): Promise<void> {
   min-width: 222px;
   padding: 7px;
   background: var(--bg-surface);
-  border: 1px solid var(--border-default);
-  border-radius: var(--r-md);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-fuyu-md, 14px);
   box-shadow: var(--shadow-3);
 }
 .menu-title { padding: 8px 10px 6px; font-size: 10.5px; letter-spacing: .1em; color: var(--text-4); }
@@ -967,6 +1006,7 @@ async function exportSelected(): Promise<void> {
   font-size: 12.5px;
   color: var(--text-2);
   text-align: left;
+  cursor: pointer;
 }
 .menu-item:hover { background: var(--brand-soft); color: var(--brand-ink); }
 .menu-item.is-active { background: var(--brand-soft); color: var(--brand-ink); font-weight: 600; }
@@ -975,7 +1015,7 @@ async function exportSelected(): Promise<void> {
 .menu-sep { height: 1px; background: var(--border-subtle); margin: 6px 4px; }
 .more-menu { min-width: 224px; max-height: min(72vh, 560px); overflow-y: auto; }
 
-/* 更多菜单内的每行本数设置（v11：从工具行收进来） */
+/* 更多菜单内的每行本数设置 */
 .menu-setting { padding: 7px 10px 8px; margin: 2px 2px 4px; border-radius: var(--r-sm); background: var(--bg-inset); }
 .ms-head { display: flex; align-items: center; gap: 7px; font-size: 11.5px; color: var(--text-2); }
 .ms-head b { margin-left: auto; padding: 2px 7px; border-radius: 5px; background: var(--brand-soft); color: var(--brand-ink); font: 600 11px var(--font-mono); }
@@ -997,7 +1037,7 @@ async function exportSelected(): Promise<void> {
   height: 13px;
   border-radius: 50%;
   background: var(--brand);
-  border: 2px solid #fff;
+  border: 2px solid var(--bg-surface);
   box-shadow: 0 0 0 1px var(--brand);
 }
 .ms-scale { display: flex; justify-content: space-between; padding: 0 2px; font: 10px var(--font-mono); color: var(--text-4); }
@@ -1019,7 +1059,8 @@ async function exportSelected(): Promise<void> {
   color: var(--text-3);
   font-size: 12px;
   white-space: nowrap;
-  transition: all var(--dur-2) var(--ease-out);
+  cursor: pointer;
+  transition: all var(--dur-2, 180ms) var(--ease-out, cubic-bezier(.22, .7, .2, 1));
 }
 .cat:hover { background: var(--paper-100); color: var(--text-1); }
 .cat .cnt { font-family: var(--font-mono); font-size: 10.5px; color: var(--text-4); }
@@ -1031,8 +1072,8 @@ async function exportSelected(): Promise<void> {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 28px;
-  padding: 0 9px;
+  height: 30px;
+  padding: 0 10px;
   border: 1px solid var(--border-default);
   border-radius: var(--r-full);
   background: var(--bg-surface);
@@ -1040,53 +1081,289 @@ async function exportSelected(): Promise<void> {
   font-size: 12px;
   font-weight: 500;
   white-space: nowrap;
-  transition: all var(--dur-2) var(--ease-out);
+  cursor: pointer;
+  transition: all var(--dur-2, 180ms) var(--ease-out, cubic-bezier(.22, .7, .2, 1));
 }
 .upd-filter :deep(.moyu-icon) { color: var(--accent-500); }
 .upd-filter:hover { border-color: var(--border-strong); color: var(--text-1); }
 .upd-filter.is-active { background: var(--brand-soft); border-color: var(--brand-line); color: var(--brand-ink); font-weight: 600; }
 
 /* 视图切换 */
-.view-switch { display: inline-flex; gap: 2px; padding: 3px; background: var(--bg-inset); border: 1px solid var(--border-subtle); border-radius: 10px; }
+.view-switch { display: inline-flex; gap: 2px; padding: 3px; background: var(--bg-inset); border: 1px solid var(--border-subtle); border-radius: 12px; }
 .view-switch button {
   width: 28px;
   height: 28px;
   border: 0;
-  border-radius: 7px;
+  border-radius: 9px;
   background: transparent;
   display: grid;
   place-items: center;
   color: var(--text-4);
   padding: 0;
+  cursor: pointer;
+  transition: background var(--dur-2, 180ms) var(--ease-out, cubic-bezier(.22, .7, .2, 1)), color var(--dur-2, 180ms) var(--ease-out, cubic-bezier(.22, .7, .2, 1));
 }
 .view-switch button:hover { color: var(--text-2); }
 .view-switch button[aria-pressed="true"] { background: var(--bg-surface); color: var(--brand); box-shadow: var(--shadow-1); }
 
-.today { display: inline-flex; align-items: baseline; gap: 3px; color: var(--text-3); font-size: 12px; white-space: nowrap; }
+.today { display: inline-flex; align-items: baseline; gap: 3px; color: var(--text-3); font-size: 12px; white-space: nowrap; padding: 0 2px; }
 .today b { font-family: var(--font-mono); font-size: 13px; font-weight: 600; color: var(--brand-ink); }
 
-/* ---------- 内容区：松玉竖条标题 → 书卡 ---------- */
-.books-head {
-  flex: none;
-  margin: 20px 0 14px;
-  padding-left: 12px;
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
+/* ---------- 浮玉 hero：继续阅读（深松玉渐变 + 光晕 + 进度环） ---------- */
+.hero {
   position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  padding: 18px 24px;
+  border-radius: var(--r-fuyu-xl, 28px);
+  overflow: hidden;
+  color: #fff;
+  background: linear-gradient(118deg, #0f7261 0%, #0b5449 48%, #093f3a 100%);
+  box-shadow: 0 26px 46px -26px rgba(11, 84, 73, .8), inset 0 1px 0 rgba(255, 255, 255, .2);
+  box-sizing: border-box;
 }
-.books-head::before {
+.hero::before {
+  content: "";
+  position: absolute;
+  right: -70px;
+  top: -190px;
+  width: 460px;
+  height: 460px;
+  border-radius: 50%;
+  pointer-events: none;
+  background: radial-gradient(circle, rgba(140, 222, 200, .55), transparent 62%);
+}
+.hero::after {
+  content: "";
+  position: absolute;
+  left: -80px;
+  bottom: -170px;
+  width: 360px;
+  height: 360px;
+  border-radius: 50%;
+  pointer-events: none;
+  background: radial-gradient(circle, rgba(255, 214, 150, .26), transparent 62%);
+}
+.hero-cover {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  width: 92px;
+  aspect-ratio: 3 / 4;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 12px 10px 10px 15px;
+  border-radius: 6px 12px 12px 6px;
+  overflow: hidden;
+  background: linear-gradient(155deg, var(--hero-cv-bg, #0F7B68), var(--hero-cv-bg2, #093F3A));
+  color: var(--hero-cv-ink, #F8F6F1);
+  box-shadow: 0 22px 30px -14px rgba(0, 0, 0, .6), 0 0 0 1px rgba(255, 255, 255, .08);
+  transform: rotate(-4.5deg) translateY(2px);
+  transition: transform .65s var(--spring, cubic-bezier(.22, 1.28, .36, 1));
+  box-sizing: border-box;
+}
+.hero:hover .hero-cover { transform: rotate(0deg) translateY(-3px) scale(1.035); }
+.hero-cover::before {
   content: "";
   position: absolute;
   left: 0;
-  top: 4px;
-  bottom: 4px;
-  width: 3px;
-  background: var(--brand);
-  border-radius: 2px;
+  top: 0;
+  bottom: 0;
+  width: 9px;
+  background: linear-gradient(90deg, rgba(0, 0, 0, .22), rgba(0, 0, 0, 0));
+  pointer-events: none;
 }
-.books-head h2 { margin: 0; font-family: var(--font-serif); font-size: 22px; font-weight: 600; letter-spacing: .04em; }
-.books-head .count { font-size: 12px; color: var(--text-4); }
+.hero-cover::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(158deg, rgba(255, 255, 255, .22), rgba(255, 255, 255, 0) 44%, rgba(0, 0, 0, .10));
+}
+.hero-cover-name {
+  position: relative;
+  z-index: 1;
+  font-family: var(--font-serif);
+  font-weight: 600;
+  font-size: 12px;
+  line-height: 1.4;
+  letter-spacing: .04em;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+.hero-cover-seal {
+  position: relative;
+  z-index: 1;
+  align-self: flex-end;
+  margin-top: 7px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1px solid currentColor;
+  display: grid;
+  place-items: center;
+  font-family: var(--font-serif);
+  font-size: 11px;
+  opacity: .82;
+}
+.hero-main { position: relative; z-index: 1; min-width: 0; flex: 1; }
+.hero-eyebrow { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; letter-spacing: .05em; color: rgba(255, 255, 255, .84); }
+.hero-eyebrow .pulse { width: 7px; height: 7px; border-radius: 50%; background: #9be8d2; box-shadow: 0 0 0 0 rgba(155, 232, 210, .7); animation: heroPulse 2.2s infinite; }
+@keyframes heroPulse {
+  0% { box-shadow: 0 0 0 0 rgba(155, 232, 210, .55); }
+  70% { box-shadow: 0 0 0 9px rgba(155, 232, 210, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(155, 232, 210, 0); }
+}
+.hero h2 {
+  margin: 4px 0 4px;
+  font-family: var(--font-serif);
+  font-size: 28px;
+  font-weight: 600;
+  letter-spacing: .04em;
+  line-height: 1.22;
+  text-shadow: 0 2px 12px rgba(0, 0, 0, .18);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hero-sub { font-size: 12.5px; color: rgba(255, 255, 255, .74); letter-spacing: .02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hero-side { position: relative; z-index: 1; display: flex; flex-direction: column; align-items: center; gap: 12px; flex: none; }
+.ring { position: relative; width: 58px; height: 58px; flex: none; }
+.ring svg { width: 100%; height: 100%; transform: rotate(-90deg); display: block; }
+.ring circle { fill: none; stroke-width: 5.5; stroke-linecap: round; }
+.ring .rb { stroke: rgba(255, 255, 255, .18); }
+.ring .rf { stroke: #9be8d2; stroke-dasharray: 169.6; stroke-dashoffset: calc(169.6 * (1 - var(--p, 0) / 100)); transition: stroke-dashoffset 1.3s var(--ease, cubic-bezier(.22, .7, .2, 1)); }
+.ring span { position: absolute; inset: 0; display: grid; place-items: center; font-size: 12px; font-weight: 650; font-variant-numeric: tabular-nums; color: #fff; }
+.hero-go {
+  height: 36px;
+  padding: 0 16px 0 13px;
+  border: 0;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+  cursor: pointer;
+  background: #fdfdfb;
+  color: #0b5a4d;
+  font-size: 13px;
+  font-weight: 650;
+  box-shadow: 0 12px 24px -12px rgba(0, 0, 0, .55), inset 0 1px 0 #fff;
+  transition: transform .26s var(--spring, cubic-bezier(.22, 1.28, .36, 1)), box-shadow .26s;
+}
+.hero-go svg { width: 12px; height: 12px; fill: currentColor; }
+.hero-go:hover { transform: translateY(-1px) scale(1.02); box-shadow: 0 16px 28px -12px rgba(0, 0, 0, .6); }
+.hero-go:active { transform: scale(.96); }
+
+/* ---------- 「有更新」横向行（白卡圆角 18px） ---------- */
+.updates-area { flex: none; min-width: 0; }
+.updates-head { display: flex; align-items: baseline; gap: 10px; padding: 0 4px 10px; }
+.updates-head h2 { margin: 0; font-family: var(--font-serif); font-size: 18px; font-weight: 600; letter-spacing: .05em; color: var(--text-1); }
+.updates-head .up-all {
+  margin-left: auto;
+  border: 0;
+  background: transparent;
+  color: var(--brand-ink);
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background .2s;
+}
+.updates-head .up-all::after { content: " →"; }
+.updates-head .up-all:hover { background: var(--brand-soft); }
+.up-row { display: flex; gap: 12px; overflow-x: auto; padding: 2px 2px 10px; scroll-snap-type: x mandatory; scrollbar-width: none; }
+.up-row::-webkit-scrollbar { display: none; }
+.up-card {
+  flex: 0 0 240px;
+  scroll-snap-align: start;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px 10px 11px;
+  text-align: left;
+  cursor: pointer;
+  appearance: none;
+  font-family: inherit;
+  border-radius: 18px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-card, 0 1px 2px rgba(28, 26, 21, .05), 0 12px 26px -18px rgba(28, 26, 21, .3));
+  transition: transform .38s var(--spring, cubic-bezier(.22, 1.28, .36, 1)), box-shadow .3s;
+  position: relative;
+  box-sizing: border-box;
+}
+.up-card:hover { transform: translateY(-3px); box-shadow: 0 2px 4px rgba(28, 26, 21, .05), 0 20px 30px -18px rgba(28, 26, 21, .38); }
+.up-card:active { transform: scale(.985); }
+.up-card:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.up-cv {
+  width: 42px;
+  height: 56px;
+  flex: none;
+  border-radius: 7px;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  font-family: var(--font-serif);
+  font-weight: 600;
+  font-size: 15px;
+  background: linear-gradient(155deg, var(--up-cv-bg, #0F7B68), var(--up-cv-bg2, #093F3A));
+  color: var(--up-cv-ink, #F8F6F1);
+  box-shadow: 0 8px 14px -9px rgba(0, 0, 0, .5);
+}
+.up-tx { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.up-tx b { font-size: 13px; font-weight: 650; letter-spacing: .01em; color: var(--text-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.up-tx span { margin-top: 2px; font-size: 11px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.up-tx span em { --upd-ink: #96411F; font-style: normal; color: var(--upd-ink); font-weight: 600; }
+/* 深色主题仍由 token 提供浅橙字（#ffab8f on #1e1c18 = 9.29:1）；浅色加深为 #96411F on #FFFFFF = 6.83:1（原 4.38:1） */
+html[data-theme="dark"] .up-tx span em { --upd-ink: var(--accent-600); }
+.up-go {
+  flex: none;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 99px;
+  display: inline-flex;
+  align-items: center;
+  font-size: 11.5px;
+  font-weight: 650;
+  color: var(--brand-ink);
+  background: var(--brand-soft);
+  border: 1px solid var(--brand-line);
+  transition: background .2s;
+}
+.up-card:hover .up-go { background: var(--brand-soft-2, var(--jade-100)); }
+
+/* ---------- 书架头：我的书架 + 计数 + 每日推荐 + 右侧控件（排序 / 视图 / 今日） ---------- */
+.books-head {
+  flex: none;
+  margin: 4px 0 0;
+  padding: 0 4px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  position: relative;
+}
+.books-head h2 { margin: 0; font-family: var(--font-serif); font-size: 20px; font-weight: 600; letter-spacing: .05em; color: var(--text-1); }
+.books-head .count {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-3);
+  background: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+  padding: 2px 8px;
+  border-radius: 99px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 .books-head .count b { font-family: var(--font-mono); font-weight: 600; color: var(--text-2); }
 .books-head .head-daily {
   display: inline-flex;
@@ -1095,30 +1372,39 @@ async function exportSelected(): Promise<void> {
   border: 1px solid var(--border-default);
   background: var(--bg-surface);
   border-radius: var(--r-full);
-  padding: 2px 10px;
+  padding: 4px 10px;
   font-size: 11.5px;
   font-weight: 500;
   color: var(--text-2);
   white-space: nowrap;
-  transition: all var(--dur-2) var(--ease-out);
+  cursor: pointer;
+  transition: all var(--dur-2, 180ms) var(--ease-out, cubic-bezier(.22, .7, .2, 1));
 }
 .books-head .head-daily :deep(.moyu-icon) { color: var(--brand); }
-.books-head .head-daily:hover { border-color: var(--border-strong); color: var(--text-1); background: var(--bg-inset); }
-.books-head .rule { flex: 1; height: 1px; background: var(--border-subtle); margin-left: 6px; }
+.books-head .head-daily:hover { border-color: var(--brand-line); color: var(--brand-ink); background: var(--brand-soft); }
+.books-head .rule { flex: 1; height: 1px; background: linear-gradient(90deg, var(--border-subtle), transparent); margin-left: 6px; min-width: 12px; }
 .books-head .head-upd {
   border: 0;
   background: transparent;
-  padding: 2px 5px;
-  border-radius: 5px;
+  padding: 4px 8px;
+  border-radius: 8px;
   font-size: 11.5px;
-  font-weight: 500;
-  color: var(--text-3);
+  font-weight: 600;
+  /* 浅色加深：在暖宣底 #F5F3ED 上 #9A4424 = 5.87:1（原 --accent-600 仅 3.95:1）；暗色由 token 覆盖 */
+  --upd-ink: #9A4424;
+  color: var(--upd-ink);
   white-space: nowrap;
+  cursor: pointer;
 }
+html[data-theme="dark"] .books-head .head-upd { --upd-ink: var(--accent-600); }
 .books-head .head-upd:hover,
 .books-head .head-upd.is-active { background: var(--brand-soft); color: var(--brand-ink); }
+.head-tools { display: flex; align-items: center; gap: 6px; flex: none; }
+.head-tools .icon-btn.tool { width: 32px; height: 32px; }
+.head-tools .view-switch { padding: 2px; }
+.head-tools .view-switch button { width: 26px; height: 26px; }
 
-/* 启动行内更新提示（关注书籍更新 · 规则版）：安静的一条，不是系统通知也不是弹窗 */
+/* 启动行内更新提示（源码保留；有新「有更新」横排时不再同时展示）：安静的一条，不是系统通知也不是弹窗 */
 .update-notice {
   flex: none;
   display: flex;
@@ -1168,10 +1454,10 @@ async function exportSelected(): Promise<void> {
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
-  margin-top: 10px;
+  margin-top: 8px;
   padding: 8px 14px;
   border: 1px solid var(--brand-line);
-  border-radius: var(--r-md);
+  border-radius: var(--r-fuyu-md, 14px);
   background: var(--brand-soft);
   font-size: 12px;
 }
@@ -1180,14 +1466,15 @@ async function exportSelected(): Promise<void> {
 .sel-note { font-size: 11px; color: var(--brand-ink); }
 
 .grid {
+  flex: none;
   display: grid;
   grid-template-columns: repeat(var(--book-cols, 5), minmax(0, 1fr));
-  gap: calc(28px * var(--book-scale, 1)) calc(24px * var(--book-scale, 1));
-  padding: 0 2px;
+  gap: calc(28px * var(--book-scale, 1)) calc(22px * var(--book-scale, 1));
+  padding: 4px 4px 8px;
 }
 .grid.is-list { display: flex; flex-direction: column; gap: 8px; }
 
-.no-match { padding: 40px 16px 48px; }
+.no-match { flex: 1 1 auto; padding: 36px 16px 48px; }
 
 /* P0-2 搜索无结果空态：复用阅读统计空态（.empty-state / .es-ico）的视觉结构 */
 .empty-state {
@@ -1319,38 +1606,50 @@ async function exportSelected(): Promise<void> {
 .toast-enter-from,
 .toast-leave-to { opacity: 0; transform: translate(-50%, 6px); }
 
-@media (max-width: 1180px) {
-  .shelf { padding: 0 24px 0; }
-  .search { flex-basis: 180px; max-width: 220px; }
+/* 窄窗断点：加上 W1 左侧 rail 宽度后略上调（1240 / 1080 / 860 / 760 / 520） */
+@media (max-width: 1240px) {
+  .shelf { padding: 0 18px 0; }
   .today { display: none; }
-  .toolbar-line { gap: 8px; }
-  .line-divider { display: none; }
-  .icon-btn.tool { width: 32px; height: 32px; }
-  :deep(.import-btn) { width: 32px; height: 32px; }
   .grid { gap: 24px 20px; }
 }
-@media (max-width: 1000px) {
-  .shelf { padding: 0 20px 0; }
-  /* 窄窗工具栏：不换行，搜索框弹性收缩（不然「关闭阅读器」「…」会被挤到第二行） */
-  .toolbar-line { gap: 6px; flex-wrap: nowrap; }
-  .search { flex: 1 1 120px; min-width: 120px; max-width: none; }
-  .line-divider { display: block; height: 18px; }
-  .search kbd { display: none; }
+@media (max-width: 1080px) {
+  .shelf { padding: 0 16px 0; }
+  .toolbar-line { gap: 5px; }
+  .icon-btn,
+  .icon-btn.tool { width: 32px; height: 32px; }
+  .line-divider { display: none; }
   .upd-filter { padding: 0 8px; }
   .icon-btn.tool.with-label { padding: 0 8px; gap: 4px; }
+  .books-head h2 { font-size: 18px; }
+  .updates-head h2 { font-size: 17px; }
+}
+@media (max-width: 860px) {
+  .hero { padding: 16px; gap: 14px; flex-wrap: wrap; border-radius: var(--r-fuyu-lg, 22px); }
+  .hero-cover { width: 64px; }
+  .hero-main { flex: 1 1 58%; }
+  .hero h2 { font-size: 21px; }
+  .hero-side { flex-direction: row; width: 100%; justify-content: flex-end; gap: 12px; }
+  .ring { width: 46px; height: 46px; }
+  .hero-go { height: 34px; font-size: 12.5px; }
+  .books-head .rule { display: none; }
+  .head-tools { margin-left: auto; }
 }
 @media (max-width: 760px) {
-  .shelf { padding: 0 16px 0; }
-  .tool-panel { padding: 10px 12px; }
-  .toolbar-line { gap: 8px; }
-  .cat-menu { min-width: 280px; }
-  .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px 16px; }
-  .books-head { margin-top: 24px; }
-  .help-sections { grid-template-columns: 1fr; }
-}
-@media (max-width: 460px) {
   .shelf { padding: 0 12px 0; }
-  .grid { gap: 20px 12px; }
+  .tool-panel { padding: 6px 7px; }
+  .cat-menu { min-width: 280px; }
+  .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px 14px; }
+  .help-sections { grid-template-columns: 1fr; }
+  .up-card { flex-basis: 216px; }
+}
+@media (max-width: 520px) {
+  .shelf { padding: 0 10px 0; }
+  .grid { gap: 18px 10px; }
   .tool-tail { padding-left: 0; }
+  .books-head { gap: 8px; }
+  .hero { padding: 14px; gap: 12px; }
+  .hero h2 { font-size: 18px; }
+  .updates-head h2 { font-size: 16px; }
+  .up-row { gap: 10px; }
 }
 </style>

@@ -25,16 +25,23 @@ describe('home redesign v11: topbar is brand only', () => {
     expect(header).not.toContain('top-actions')
   })
 
-  it('toolbar lives at the top of Bookshelf: search leftmost, action row, more + close-reader', () => {
+  it('toolbar keeps tool-panel / action row / online search; search and import live in the App topbar', () => {
     expect(bookshelf).toContain('class="tool-panel"')
     expect(bookshelf).toContain('class="toolbar-line"')
-    expect(bookshelf).toContain('class="search"')
-    expect(bookshelf).toContain('placeholder="搜索书名、作者或分类"')
-    expect(bookshelf).toContain('@input="onQueryInput"')
-    expect(bookshelf).toContain('@keydown.enter.prevent="onSearchEnter"')
     expect(bookshelf).toContain('class="action-row"')
-    expect(bookshelf).toContain('导入书籍')
     expect(bookshelf).toContain('在线搜书')
+    // 浮玉：搜索框与导入按钮上移 App topbar
+    expect(app).toContain('aria-label="搜索书架"')
+    expect(app).toContain('placeholder="搜索书名、作者或分类"')
+    expect(app).toContain('v-model="shelfQuery"')
+    expect(app).toContain('@keydown.enter.prevent="openGlobalSearch(shelfQuery)"')
+    expect(app).toContain('ImportButton')
+    expect(app).toContain('导入书籍')
+    expect(app).toContain('@imported="reload"')
+    // Bookshelf 不再保留本地搜索框 / 导入按钮（避免双监听与重复入口）
+    expect(bookshelf).not.toContain('aria-label="搜索书架"')
+    expect(bookshelf).not.toContain('placeholder="搜索书名、作者或分类"')
+    expect(bookshelf).not.toContain('ImportButton')
   })
 
   it('tool row has the 全部 ▾ 3-col category dropdown + icon sort + view switch', () => {

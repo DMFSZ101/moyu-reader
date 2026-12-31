@@ -4,7 +4,9 @@
 
 一款安静、低调、好用的 **uTools 小说阅读器**。把书架、在线搜书、透明悬浮阅读器、阅读统计、AI 辅助和「摸鱼」伪装，收进一个轻量的桌面插件里。
 
-![墨玉阅读 主界面](docs/release-screens-1.0.0/01-主界面.png)
+![墨玉阅读 1.4.0 主界面（浅色）](docs/fuyu-1.4.0-shots/01-shelf-light.png)
+
+> **1.4.0「浮玉」UI 改版**：主界面采用 Liquid Glass 风格——左侧玻璃导航栏（书架 / 统计 / 书源 / 深浅外观 / 设置）+ 顶部玻璃工具栏（搜索、导入）+ 书架 hero「继续阅读」与「有更新」横向卡片行；支持深浅外观切换。
 
 ## 功能
 
@@ -13,7 +15,7 @@
 - **在线搜书**：导入你自行准备 / 有权使用的书源 JSON 后，聚合搜索多来源、一键加入书架（本插件不内置任何书源；书源由用户自行导入并承担内容来源责任，可能涉及第三方版权内容）
 - **书源管理**：搜索、测速、添加、删除书源；**换源**：多候选书源一键切换
 - 分类筛选、排序（最近阅读 / 字数 / 阅读进度 / 书名）、搜索过滤、多选批量操作（分类 / 删除 / 导出 TXT）
-- **关注更新**：自动检查章节变化，书卡显示「更新 +N 章」，有「有更新」筛选与启动行内提示
+- **关注更新**：自动检查章节变化，书卡显示「更新 +N 章」，书架顶部有「有更新」横向卡片行（看新章 / 查看全部）与筛选
 - **每日推荐**（需 uTools AI）：按书架口味推荐 3 本新书
 - **阅读统计**、**数据备份与恢复**、**跨书全文搜索**、**批量缓存 / 导出 TXT**
 - **Legado（阅读）同步**、Legado JS 书源支持
@@ -30,15 +32,23 @@
 
 ### 界面
 
-| 阅读器 | 阅读设置 |
+| 书架（深色） | 统计（窗口内视图） |
 |---|---|
-| ![阅读器](docs/release-screens-1.0.0/02-阅读器.png) | ![阅读设置](docs/release-screens-1.0.0/03-阅读设置.png) |
+| ![书架深色](docs/fuyu-1.4.0-shots/02-shelf-dark.png) | ![统计](docs/fuyu-1.4.0-shots/03-stats-light.png) |
 
-| 在线搜书 | AI 划词解释 |
+| 书源（窗口内视图） | 阅读设置（右侧玻璃面板） |
 |---|---|
-| ![在线搜书](docs/release-screens-1.0.0/04-在线搜书.png) | ![AI 划词解释](docs/release-screens-1.0.0/05-AI划词解释.png) |
+| ![书源](docs/fuyu-1.4.0-shots/05-sources-light.png) | ![阅读设置](docs/fuyu-1.4.0-shots/07-settings-appearance.png) |
 
-更多截图在 [`docs/ui-screenshots-2026-12-21/`](docs/ui-screenshots-2026-12-21/)。
+| 每日推荐 | 在线搜书 |
+|---|---|
+| ![每日推荐](docs/fuyu-1.4.0-shots/23-daily-recommend.png) | ![在线搜书](docs/fuyu-1.4.0-shots/22-online-search.png) |
+
+| 阅读器（独立悬浮窗） | AI 划词解释 |
+|---|---|
+| ![阅读器](docs/release-screens-1.0.0/02-阅读器.png) | ![AI 划词解释](docs/release-screens-1.0.0/05-AI划词解释.png) |
+
+1.4.0 完整截图（24 张：浅/深色、窄窗、各弹窗）见 [`docs/fuyu-1.4.0-shots/`](docs/fuyu-1.4.0-shots/)；1.4.0 设计说明与复审见 [`docs/FUYU-1.4.0-PLAN.md`](docs/FUYU-1.4.0-PLAN.md)、[`docs/FUYU-1.4.0-REVIEW.md`](docs/FUYU-1.4.0-REVIEW.md)；旧版 1.0.x 主界面截图存档在 [`docs/ui-screenshots-2026-12-21/`](docs/ui-screenshots-2026-12-21/)。
 
 ## 安装
 

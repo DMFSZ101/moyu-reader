@@ -278,6 +278,15 @@ onUnmounted(() => {
 
       <footer class="foot">
         <span class="hint">候选来自你的在线书源 · AI 只负责排序和写理由，不会编书名</span>
+        <!-- 成功/正常态的书源入口（错误态已由 .err 里的「去书源管理」承担，不重复出现） -->
+        <button
+          v-if="!loading && (items.length || !error)"
+          class="btn"
+          type="button"
+          @click="emit('open-sources')"
+        >
+          <Icon name="i-db" :size="15" aria-hidden="true" />书源管理
+        </button>
         <button class="btn" type="button" :disabled="loading" @click="load(true)">
           <Icon name="i-sync" :size="15" aria-hidden="true" />换一批
         </button>
@@ -577,10 +586,13 @@ onUnmounted(() => {
   flex: none;
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 9px;
+  row-gap: 6px;
   padding: 12px 24px;
   border-top: 1px solid var(--border-default);
   background: var(--bg-inset);
 }
-.hint { flex: 1; min-width: 0; font-size: var(--fs-2xs); color: var(--text-3); }
+.foot .btn { flex: 0 0 auto; }
+.hint { flex: 1 1 200px; min-width: 0; font-size: var(--fs-2xs); color: var(--text-3); }
 </style>

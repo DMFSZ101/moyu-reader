@@ -97,18 +97,74 @@ async function pickLocalBooks() {
 
 <style scoped>
 .import-wrap {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 6px;
 }
-.import-error {
-  color: #c62828;
-  font-size: 12px;
+
+/* 浮玉 topbar「导入」主按钮（只给带 .import-btn 的场景；空态里的 .btn.primary 不受影响） */
+.import-wrap > button.import-btn {
+  height: 36px;
+  padding: 0 14px 0 11px;
+  border: none;
+  border-radius: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1;
+  white-space: nowrap;
+  color: #fff;
+  /* F6：白字需 ≥4.5:1 —— 加深顶部色（#1b9079 上白字仅 3.95:1；#0d6e5e 约 6.1:1） */
+  background: linear-gradient(180deg, #0d6e5e, #0a5a4d);
+  box-shadow: 0 8px 18px -8px rgba(15, 123, 104, .75), inset 0 1px 0 rgba(255, 255, 255, .28);
+  transition: transform .22s var(--spring), filter .2s var(--ease-out);
+}
+.import-wrap > button.import-btn:hover:not(:disabled) { filter: brightness(1.07); }
+.import-wrap > button.import-btn:active:not(:disabled) { transform: scale(.95); }
+html[data-theme="dark"] .import-wrap > button.import-btn {
+  background: linear-gradient(180deg, #0d6e5e, #0a5a4d);
+  box-shadow: 0 8px 18px -8px rgba(0, 0, 0, .7), inset 0 1px 0 rgba(255, 255, 255, .2);
+}
+
+/* 解析进度 / 错误提示：浮层挂在按钮下方，不撑开 topbar（暗色用提亮后的 --danger-600） */
+.import-progress {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 60;
+  white-space: nowrap;
+  padding: 4px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-2);
+  font-size: 11.5px;
   line-height: 1.4;
+  box-shadow: var(--shadow-1);
+}
+.import-error {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 60;
+  width: max-content;
+  max-width: min(380px, 72vw);
+  max-height: 9em;
+  overflow-y: auto;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface);
+  color: var(--danger-600);
+  font-size: 12px;
+  line-height: 1.5;
   white-space: pre-wrap;
   word-break: break-all;
-  max-width: 520px;
-  max-height: 7.5em;
-  overflow-y: auto;
+  text-align: left;
+  box-shadow: var(--shadow-2);
 }
 </style>

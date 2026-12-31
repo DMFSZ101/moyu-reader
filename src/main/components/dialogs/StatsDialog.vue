@@ -3,6 +3,7 @@ import { onMounted, onUnmounted, ref } from 'vue'
 import Icon from '../Icon.vue'
 import { getStats, type StatsSummary } from '../../stats'
 
+const props = defineProps<{ embedded?: boolean }>()
 const emit = defineEmits<{ (e: 'close'): void }>()
 
 const range = ref<7 | 30>(7)
@@ -19,10 +20,17 @@ function setRange(n: 7 | 30): void {
 }
 
 function onKeydown(e: KeyboardEvent): void {
+  // embedded：作为主窗口视图挂载时不响应 Esc（避免用户误触退出视图）
+  if (props.embedded) return
   if (e.key === 'Escape') {
     e.preventDefault()
     emit('close')
   }
+}
+
+/** 模态：点遮罩关闭；embedded：点自身不关闭（退出视图由头部关闭按钮负责）。 */
+function onMaskMousedown(): void {
+  if (!props.embedded) emit('close')
 }
 
 onMounted(() => {
@@ -69,8 +77,8 @@ function chartHasData(): boolean {
 </script>
 
 <template>
-  <div class="mask" @mousedown.self="emit('close')">
-    <section class="dialog" role="dialog" aria-modal="true" aria-label="阅读统计">
+  <div class="mask" :class="{ embedded: props.embedded }" @mousedown.self="onMaskMousedown">
+    <section class="dialog" role="dialog" :aria-modal="props.embedded ? undefined : 'true'" aria-label="阅读统计">
       <header class="head">
         <span class="head-icon" aria-hidden="true">
           <Icon name="i-chart" :size="18" />
@@ -213,6 +221,31 @@ function chartHasData(): boolean {
   box-shadow: var(--shadow-4);
 }
 
+/* ===== 浮玉：embedded 视图外壳（作为主窗口「统计」视图挂载，不再做遮罩弹窗） ===== */
+.mask.embedded {
+  position: static;
+  inset: auto;
+  padding: 0;
+  background: transparent;
+  display: block;
+}
+.mask.embedded .dialog {
+  width: 100%;
+  max-height: none;
+  background: var(--glass-2);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  backdrop-filter: blur(24px) saturate(180%);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--r-fuyu-lg, 22px);
+  box-shadow: var(--shadow-glass);
+}
+/* 外层 App 的 .content 负责滚动：embedded 下内部不再制造第二条滚动条 */
+.mask.embedded .body { overflow: visible; }
+.mask.embedded .foot {
+  background: transparent;
+  border-top: 1px solid var(--border-subtle);
+}
+
 .head {
   display: flex;
   align-items: flex-start;
@@ -294,10 +327,15 @@ function chartHasData(): boolean {
 .statcard {
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
-  border-radius: var(--r-xl);
+  border-radius: var(--r-fuyu-lg, 22px);
   padding: 14px 16px 13px;
-  box-shadow: var(--shadow-1);
+  box-shadow: var(--shadow-card);
   min-width: 0;
+  transition: transform var(--dur-3, 260ms) var(--spring, cubic-bezier(.22, 1.28, .36, 1)), box-shadow var(--dur-3, 260ms) var(--ease-out);
+}
+.statcard:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-3);
 }
 .stat-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .lbl { font-size: var(--fs-xs); color: var(--text-3); font-weight: 500; }
@@ -378,9 +416,9 @@ function chartHasData(): boolean {
 .panel-card {
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
-  border-radius: var(--r-xl);
+  border-radius: var(--r-fuyu-lg, 22px);
   padding: 16px 18px 14px;
-  box-shadow: var(--shadow-1);
+  box-shadow: var(--shadow-card);
   min-width: 0;
 }
 .pc-head {
@@ -455,7 +493,8 @@ function chartHasData(): boolean {
   justify-content: center;
   flex: none;
 }
-.rank-no.top { background: var(--brand); color: #fff; }
+/* 暗色下 --brand 提亮为松玉绿，白字对比不足 → 用随主题切换的 --text-on-brand（亮色白字 / 暗色深墨绿字） */
+.rank-no.top { background: var(--brand); color: var(--text-on-brand); }
 .rank-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .rank-title {
   font-size: var(--fs-sm);
@@ -495,5 +534,14 @@ function chartHasData(): boolean {
 @media (max-width: 760px) {
   .statcards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .stats-grid { grid-template-columns: 1fr; }
+}
+
+/* 无 backdrop-filter 时的兜底：玻璃不可用就退到近似实色，保证可读 */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .mask.embedded .dialog {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background: var(--glass-2-solid);
+  }
 }
 </style>

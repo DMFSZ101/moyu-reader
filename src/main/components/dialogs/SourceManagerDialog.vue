@@ -11,6 +11,7 @@ interface TestState {
   ms?: number
 }
 
+const props = defineProps<{ embedded?: boolean }>()
 const emit = defineEmits<{ (e: 'close'): void }>()
 
 const sources = ref<BookSource[]>(getSources())
@@ -26,6 +27,8 @@ const testingAll = ref(false)
 const addInputEl = ref<HTMLTextAreaElement | null>(null)
 /** 审核整改：书源带可执行脚本时，先展示脚本原文 + 用户明确确认后才允许启用 */
 const scriptReview = ref<{ sources: BookSource[]; mode: 'import' | 'legado' | 'existing' } | null>(null)
+/** 一键清空全部书源：需要二次确认，避免误删 */
+const confirmClearAll = ref(false)
 const scriptReviewGroups = computed(() =>
   (scriptReview.value?.sources ?? []).map((s) => ({
     source_name: s.source_name,
@@ -242,11 +245,37 @@ function removeSource(s: BookSource): void {
   notice.value = `已删除书源「${s.source_name}」`
 }
 
+function askClearAll(): void {
+  if (!sources.value.length || busy.value) return
+  confirmClearAll.value = true
+}
+
+function doClearAll(): void {
+  confirmClearAll.value = false
+  if (!sources.value.length) return
+  const n = sources.value.length
+  sources.value = []
+  saveSources([])
+  tests.value = {}
+  notice.value = `已清空全部书源（${n} 个）`
+}
+
+function cancelClearAll(): void {
+  confirmClearAll.value = false
+}
+
 function onKeydown(e: KeyboardEvent): void {
+  // embedded：作为主窗口视图挂载时不响应 Esc（避免在「添加书源」textarea 里按 Esc 丢输入/误退视图）
+  if (props.embedded) return
   if (e.key === 'Escape') {
     e.preventDefault()
     close()
   }
+}
+
+/** 模态：点遮罩关闭；embedded：点自身不关闭（退出视图由头部关闭按钮负责）。 */
+function onMaskMousedown(): void {
+  if (!props.embedded) close()
 }
 
 onMounted(() => window.addEventListener('keydown', onKeydown))
@@ -254,8 +283,8 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 </script>
 
 <template>
-  <div class="mask" @mousedown.self="close">
-    <section class="dialog" role="dialog" aria-modal="true" aria-label="书源管理">
+  <div class="mask" :class="{ embedded: props.embedded }" @mousedown.self="onMaskMousedown">
+    <section class="dialog" role="dialog" :aria-modal="props.embedded ? undefined : 'true'" aria-label="书源管理">
       <header class="head">
         <span class="head-icon" aria-hidden="true">
           <Icon name="i-db" :size="18" />
@@ -269,6 +298,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
         </button>
       </header>
 
+      <div class="dialog-scroll">
       <div class="toolbar">
         <button class="btn" :class="{ primary: !addOpen }" type="button" @click="toggleAdd">
           <Icon name="i-plus" :size="15" aria-hidden="true" />添加书源
@@ -277,7 +307,18 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
         <button class="btn" type="button" :disabled="testingAll || !sources.length" @click="testAll">
           <Icon name="i-zap" :size="15" aria-hidden="true" />{{ testingAll ? '测速中…' : '全部测速' }}
         </button>
+        <button class="btn danger" type="button" :disabled="testingAll || !sources.length" @click="askClearAll">
+          <Icon name="i-trash" :size="15" aria-hidden="true" />清空书源
+        </button>
         <span class="count">共 {{ sources.length }} 个书源</span>
+      </div>
+
+      <div v-if="confirmClearAll" class="clear-confirm" role="alertdialog" aria-label="确认清空全部书源">
+        <p class="cc-text">确定清空全部 {{ sources.length }} 个书源吗？此操作不可撤销。</p>
+        <div class="add-actions">
+          <button class="btn danger" type="button" @click="doClearAll">确认清空</button>
+          <button class="btn" type="button" @click="cancelClearAll">取消</button>
+        </div>
       </div>
 
       <div class="source-search">
@@ -338,13 +379,15 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
         <p class="sr-warn">
           下面的脚本会在本机执行，可能访问网络或读取你的数据。只有你信任其来源时才确认启用。
         </p>
-        <div v-for="g in scriptReviewGroups" :key="g.source_name" class="sr-group">
-          <div class="sr-name">{{ g.source_name }}</div>
-          <div v-if="g.path" class="sr-meta">来源文件：<code>{{ g.path }}</code></div>
-          <div v-if="g.hash" class="sr-meta">脚本 SHA-256：<code>{{ g.hash }}</code></div>
-          <div v-for="p in g.pieces" :key="p.field" class="sr-piece">
-            <code>{{ p.field }}</code>
-            <pre>{{ p.code }}</pre>
+        <div class="sr-scroll">
+          <div v-for="g in scriptReviewGroups" :key="g.source_name" class="sr-group">
+            <div class="sr-name">{{ g.source_name }}</div>
+            <div v-if="g.path" class="sr-meta">来源文件：<code>{{ g.path }}</code></div>
+            <div v-if="g.hash" class="sr-meta">脚本 SHA-256：<code>{{ g.hash }}</code></div>
+            <div v-for="p in g.pieces" :key="p.field" class="sr-piece">
+              <code>{{ p.field }}</code>
+              <pre>{{ p.code }}</pre>
+            </div>
           </div>
         </div>
         <div class="add-actions">
@@ -408,6 +451,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
           </tbody>
         </table>
       </div>
+      </div>
 
       <footer class="foot">
         <span class="hint">书源只保存在本机，不会上传。</span>
@@ -439,6 +483,35 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
   border: 1px solid var(--border-subtle);
   border-radius: var(--r-xl);
   box-shadow: var(--shadow-4);
+}
+
+/* ===== 浮玉：embedded 视图外壳（作为主窗口「书源」视图挂载，不再做遮罩弹窗） ===== */
+.mask.embedded {
+  position: static;
+  inset: auto;
+  padding: 0;
+  background: transparent;
+  display: block;
+}
+.mask.embedded .dialog {
+  width: 100%;
+  max-height: none;
+  background: var(--glass-2);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  backdrop-filter: blur(24px) saturate(180%);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--r-fuyu-lg, 22px);
+  box-shadow: var(--shadow-glass);
+}
+/* 外层 App 的 .content 负责滚动：embedded 下关闭内部滚动，避免双滚动条；表头不再吸顶（可接受） */
+.mask.embedded .dialog-scroll { overflow: visible; }
+.mask.embedded .source-table th {
+  position: static;
+  background: transparent;
+}
+.mask.embedded .foot {
+  background: transparent;
+  border-top: 1px solid var(--border-subtle);
 }
 
 .head {
@@ -495,6 +568,20 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
   padding: 14px 24px 0;
 }
 .toolbar .count { margin-left: auto; font-size: var(--fs-2xs); color: var(--text-3); }
+.btn.danger { color: var(--danger-600, #b3261e); border-color: var(--danger-600, #b3261e); }
+/* 暗色下 danger 系列由 tokens 改写（亮红字 + 深红半透明底），这里不再写死 rgba */
+.btn.danger:hover { background: var(--danger-50); }
+.btn.danger:disabled { opacity: 0.55; cursor: default; }
+.clear-confirm {
+  margin: 10px 24px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--danger-600, #b3261e);
+  border-radius: var(--r-md);
+  background: var(--danger-50);
+}
+.clear-confirm .cc-text { margin: 0 0 4px; font-size: var(--fs-sm); color: var(--text-1); }
+.clear-confirm .add-actions { margin-top: 6px; }
+
 
 /* P1-3：书源搜索框（名称 / 域名） */
 .source-search { display: flex; align-items: center; gap: 10px; padding: 10px 24px 0; }
@@ -537,6 +624,51 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 }
 .add-textarea:focus { border-color: var(--brand); box-shadow: var(--ring); }
 .add-actions { display: flex; gap: 8px; margin-top: 8px; }
+
+/* 审核整改：书源脚本确认面板——内容可能很长（多个书源 + 脚本原文），限制高度并内部滚动，
+   标题/警告与「我已阅读并同意」按钮固定可见，避免按钮被内容挤出弹窗而无法确认 */
+.script-review {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  min-height: 0;
+  max-height: min(56vh, 520px);
+  overflow: hidden;
+}
+.sr-title { flex: none; margin: 0 0 6px; font-size: var(--fs-md); font-weight: 600; }
+.sr-warn { flex: none; margin: 0 0 8px; font-size: var(--fs-xs); color: var(--danger-600); line-height: 1.6; }
+.sr-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+.sr-group {
+  margin-bottom: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px dashed var(--border-default);
+}
+.sr-group:last-child { border-bottom: 0; }
+.sr-name { font-size: var(--fs-sm); font-weight: 600; margin-bottom: 4px; }
+.sr-meta { font-size: var(--fs-2xs); color: var(--text-3); word-break: break-all; margin-bottom: 4px; }
+.sr-meta code { font-family: var(--font-mono); }
+.sr-piece { margin-top: 6px; }
+.sr-piece > code { display: inline-block; margin-bottom: 4px; font-size: var(--fs-2xs); color: var(--text-3); }
+.sr-piece pre {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xs);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 220px;
+  overflow: auto;
+}
+.script-review .add-actions { flex: none; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--border-subtle); }
 
 .err { margin: 6px 0 0; font-size: var(--fs-xs); color: var(--danger-600); }
 .safety-note {
@@ -586,7 +718,8 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
   font-size: var(--fs-xs);
 }
 
-.body { flex: 1; min-height: 0; overflow: auto; padding: 12px 24px 16px; }
+.dialog-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; }
+.body { flex: 1 1 auto; min-height: 120px; overflow: visible; padding: 12px 24px 16px; }
 
 .source-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: var(--fs-sm); }
 .source-table th {
@@ -606,7 +739,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 
 .col-name { width: 26%; }
 .col-status { width: 96px; }
-.col-ops { width: 128px; }
+.col-ops { width: 140px; }
 
 .cell-name { min-width: 0; }
 .name-text {
@@ -662,11 +795,11 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 .st-fail { color: var(--danger-600); background: var(--danger-50); }
 .st-unavailable { color: var(--text-4); background: var(--bg-inset); }
 
-.cell-ops { white-space: nowrap; }
+.cell-ops { white-space: normal; }
+.cell-ops .mini-btn { margin: 2px 4px 2px 0; }
 .mini-btn {
   height: 26px;
   padding: 0 8px;
-  margin-right: 4px;
   border: 1px solid var(--border-default);
   border-radius: 7px;
   background: var(--bg-surface);
@@ -693,4 +826,13 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
   background: var(--bg-inset);
 }
 .hint { flex: 1; min-width: 0; font-size: var(--fs-2xs); color: var(--text-3); }
+
+/* 无 backdrop-filter 时的兜底：玻璃不可用就退到近似实色，保证可读 */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .mask.embedded .dialog {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background: var(--glass-2-solid);
+  }
+}
 </style>

@@ -18,15 +18,65 @@ body { margin: 0; padding: 0; }
 html, body, #root { height: 100%; overflow: hidden; }
 
 body {
-  background: var(--bg-app);
-  background-image: radial-gradient(rgba(122, 117, 102, .07) .6px, transparent .6px);
-  background-size: 18px 18px;
+  background-color: var(--bg-app);
+  /* 浮玉底：暖宣底 + 松玉/暖杏/浅松玉三团光晕（固定视口，滚动时不跟着内容跑） */
+  background-image:
+    radial-gradient(760px 460px at 8% -4%, rgba(126, 205, 184, .32), transparent 62%),
+    radial-gradient(700px 440px at 96% 0%, rgba(232, 216, 194, .55), transparent 62%),
+    radial-gradient(820px 480px at 50% 108%, rgba(126, 205, 184, .16), transparent 60%),
+    radial-gradient(rgba(122, 117, 102, .055) .6px, transparent .6px);
+  background-size: auto, auto, auto, 18px 18px;
+  background-attachment: fixed;
   color: var(--text-1);
   font-family: var(--font-sans);
   font-size: var(--fs-md);
   line-height: var(--lh-normal);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
+}
+html[data-theme="dark"] body {
+  background-color: #0f0e0c;
+  background-image:
+    radial-gradient(760px 460px at 8% -4%, rgba(35, 151, 128, .18), transparent 62%),
+    radial-gradient(700px 440px at 96% 0%, rgba(120, 96, 64, .16), transparent 62%);
+  background-size: auto;
+}
+
+/* ── 浮玉玻璃材质（只给导航层 / 嵌入外框 / 设置面板；内容卡片用实体面） ── */
+.glass {
+  background: var(--glass);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  backdrop-filter: blur(28px) saturate(180%);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--shadow-glass), inset 0 1px 0 rgba(255, 255, 255, .45);
+}
+html[data-theme="dark"] .glass {
+  box-shadow: var(--shadow-glass), inset 0 1px 0 rgba(255, 255, 255, .07);
+}
+
+/* 无 backdrop-filter（老显卡 / 极端环境）时给近似实色兜底：宁可实色，不可读不清 */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .glass,
+  .rail,
+  .topbar,
+  .tool-panel,
+  .view-embed .dialog,
+  .mask.embedded .dialog,
+  .mask .dialog[aria-label="阅读设置"] {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  .glass,
+  .rail,
+  .topbar,
+  .view-embed .dialog {
+    background: var(--glass-solid);
+  }
+  .tool-panel,
+  .mask.embedded .dialog,
+  .mask .dialog[aria-label="阅读设置"] {
+    background: var(--glass-2-solid);
+  }
 }
 
 button,

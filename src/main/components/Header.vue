@@ -5,7 +5,7 @@ const props = defineProps<{ mask?: MaskSettings }>()
 </script>
 
 <template>
-  <!-- v11 顶栏只留品牌：搜索 / 更多 / 导入等全部下移到工具行（Bookshelf 的 tool-panel） -->
+  <!-- 浮玉 rail 顶部品牌块：图标 + 墨玉 + 小字（搜索 / 更多 / 导入等均不在此处） -->
   <header class="app-header">
     <div class="brand">
       <span v-if="!(props.mask?.enabled && props.mask?.hideIcon)" class="brand-mark" aria-hidden="true">
@@ -19,75 +19,75 @@ const props = defineProps<{ mask?: MaskSettings }>()
 </template>
 
 <style scoped>
+/* 浮玉：品牌区从横贯顶栏改为左侧玻璃 rail 的顶部品牌块（图标 / 墨玉 / 小字纵向叠放） */
 .app-header {
   flex: none;
-  min-height: 56px;
-  padding: 0 36px;
+  width: 100%;
+  padding: 0 4px;
   display: flex;
+  justify-content: center;
   align-items: center;
-  gap: 24px;
-  background: var(--bg-surface);
-  border-bottom: 1px solid var(--border-subtle);
-  box-shadow: var(--shadow-head);
   position: relative;
-  z-index: 20;
+  z-index: 1;
 }
 
 .brand {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 10px;
+  gap: 5px;
+  width: 100%;
+  min-width: 0;
   font-family: var(--font-serif);
   font-weight: 600;
-  font-size: 19px;
-  letter-spacing: .06em;
-  white-space: nowrap;
+  font-size: 13px;
+  letter-spacing: .12em;
   color: var(--text-1);
-  min-width: 0;
+  text-align: center;
 }
 
 .brand-mark {
-  width: 36px;
-  height: 36px;
-  border-radius: 10px;
+  width: 38px;
+  height: 38px;
+  border-radius: 13px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex: none;
-  background: var(--brand);
-  color: var(--text-on-brand);
-  font-size: 15px;
-  box-shadow: var(--shadow-brand);
+  background: linear-gradient(150deg, #1c9a83, #0a5c50);
+  color: #fff;
+  font-size: 16px;
+  box-shadow: 0 10px 18px -8px rgba(15, 123, 104, .7), inset 0 1px 0 rgba(255, 255, 255, .4);
+}
+html[data-theme="dark"] .brand-mark {
+  background: linear-gradient(150deg, #2fb39a, #12655a);
+  box-shadow: 0 10px 18px -8px rgba(0, 0, 0, .7), inset 0 1px 0 rgba(255, 255, 255, .2);
 }
 
-.brand-mark-img { width: 100%; height: 100%; object-fit: cover; border-radius: 8px; }
+.brand-mark-img { width: 100%; height: 100%; object-fit: cover; border-radius: 11px; }
 .brand-logo { width: 30px; height: 30px; display: block; }
 .brand-mark:has(.brand-logo) { background: none; box-shadow: none; }
+html[data-theme="dark"] .brand-mark:has(.brand-logo) { background: none; box-shadow: none; }
 
-.brand-name { font-family: var(--font-serif); }
-
-.brand-tag {
-  font-family: var(--font-sans);
-  font-size: 10.5px;
-  font-weight: 500;
-  letter-spacing: .02em;
-  color: var(--text-3);
-  border: 1px solid var(--border-default);
-  background: var(--bg-inset);
-  border-radius: var(--r-full);
-  padding: 3px 7px;
+.brand-name {
+  font-family: var(--font-serif);
+  font-size: 13px;
+  line-height: 1.15;
+  letter-spacing: .12em;
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-@media (max-width: 1000px) {
-  .app-header { padding: 0 28px; }
-}
-@media (max-width: 760px) {
-  .app-header { padding: 0 18px; gap: 12px; }
-  .brand { font-size: 17px; }
-  .brand-mark { width: 32px; height: 32px; border-radius: 9px; }
-  .brand-tag { display: none; }
-}
-@media (max-width: 460px) {
-  .app-header { padding: 0 14px; }
+/* 浮玉 rail 宽 78px（窄窗 58px）放不下 8 字小标签：隐藏该 tag，只留「图标 + 墨玉」保持干净；
+   模板里仍保留 .brand-tag 节点与 mask 逻辑，不破坏既有测试声明。 */
+.brand-tag { display: none; }
+
+/* 窄窗 rail 收成图标宽度：品牌只留标记 + 短名，小字标签隐藏 */
+@media (max-width: 860px) {
+  .brand-mark { width: 34px; height: 34px; border-radius: 11px; }
+  .brand-logo { width: 27px; height: 27px; }
+  .brand-name { font-size: 11.5px; letter-spacing: .06em; }
 }
 </style>

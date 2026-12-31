@@ -34,13 +34,19 @@ describe('shelf search filter: filterBooksByQuery', () => {
 })
 
 describe('shelf search filter: wiring', () => {
-  it('Bookshelf (v11 tool row) emits update:query on input and keeps Enter → global-search', () => {
+  it('App topbar search binds shelfQuery and Enter → global-search; Bookshelf keeps clear emit and no local input', () => {
     expect(bookshelf).toContain("(e: 'update:query', value: string): void")
-    expect(bookshelf).toContain('@input="onQueryInput"')
-    expect(bookshelf).toMatch(/onQueryInput[\s\S]*emit\('update:query'/)
-    expect(bookshelf).toContain('@keydown.enter.prevent="onSearchEnter"')
-    expect(bookshelf).toContain('placeholder="搜索书名、作者或分类"')
-    // v11：顶栏只剩品牌，搜索框的「外壳」也一起下移到工具行
+    // 浮玉：搜索输入在 App topbar（v-model shelfQuery，Enter 打开跨书全文搜索）
+    expect(app).toContain('aria-label="搜索书架"')
+    expect(app).toContain('placeholder="搜索书名、作者或分类"')
+    expect(app).toContain('v-model="shelfQuery"')
+    expect(app).toContain('@keydown.enter.prevent="openGlobalSearch(shelfQuery)"')
+    // Bookshelf 仍通过 update:query 通知父级清空搜索（空态「清空搜索」按钮）
+    expect(bookshelf).toMatch(/function clearQuery\(\)[\s\S]{0,120}emit\('update:query', ''\)/)
+    // Bookshelf 不再保留本地搜索输入框
+    expect(bookshelf).not.toContain('aria-label="搜索书架"')
+    expect(bookshelf).not.toContain('placeholder="搜索书名、作者或分类"')
+    // Header 仍只含品牌：搜索框在 App topbar，不回到 Header，也不在 Bookshelf
     expect(header).not.toContain('placeholder="搜索书名、作者或分类"')
   })
 

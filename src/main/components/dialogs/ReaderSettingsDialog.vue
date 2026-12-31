@@ -236,7 +236,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 
 <template>
   <div class="mask" @mousedown.self="close">
-    <section class="dialog" role="dialog" aria-modal="true" aria-label="阅读设置">
+    <section class="dialog" role="dialog" aria-label="阅读设置">
       <header class="head">
         <span class="head-icon" aria-hidden="true">
           <Icon name="i-sliders" :size="18" />
@@ -611,34 +611,42 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 </template>
 
 <style scoped>
+/* ===== 浮玉：阅读设置改为右侧玻璃抽屉（inspector 面板） =====
+   遮罩透明且 pointer-events: none（不挡 rail / 书架），只有面板本身可交互；
+   仍由既有 Esc 监听 / 关闭按钮 / 取消 / 保存关闭。 */
 .mask {
   position: fixed;
   inset: 0;
   z-index: 100;
   display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 24px;
-  background: var(--bg-overlay);
+  justify-content: flex-end;
+  align-items: stretch;
+  padding: 10px;
+  background: transparent;
+  pointer-events: none;
 }
 
 .dialog {
-  width: min(860px, 100%);
-  max-height: min(88vh, 860px);
+  pointer-events: auto;
+  width: min(420px, 100%);
+  height: 100%;
+  max-height: none;
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--r-xl);
-  box-shadow: var(--shadow-4);
+  background: var(--glass-2);
+  -webkit-backdrop-filter: blur(26px) saturate(180%);
+  backdrop-filter: blur(26px) saturate(180%);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--r-fuyu-xl, 28px);
+  box-shadow: var(--shadow-glass);
 }
 
 .head {
   display: flex;
   align-items: flex-start;
-  gap: 12px;
-  padding: 20px 24px 0;
+  gap: 10px;
+  padding: 18px 20px 0;
 }
 
 .head-icon {
@@ -667,6 +675,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
   margin: 4px 0 0;
   font-size: var(--fs-xs);
   color: var(--text-3);
+  line-height: 1.55;
 }
 
 .icon-btn {
@@ -686,34 +695,45 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 
 .tabs {
   display: flex;
-  gap: 4px;
-  flex-wrap: wrap;
-  margin-top: 10px;
-  padding: 0 24px;
-  border-bottom: 1px solid var(--border-default);
+  gap: 3px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  margin: 12px 20px 0;
+  padding: 3px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  background: var(--bg-sunken);
 }
+.tabs::-webkit-scrollbar { display: none; }
 
 .tab {
+  flex: none;
   border: 0;
   background: transparent;
-  padding: 10px 14px;
-  font-size: var(--fs-sm);
+  padding: 7px 12px;
+  border-radius: 9px;
+  font-size: var(--fs-xs);
   font-weight: 500;
   color: var(--text-3);
-  border-bottom: 2px solid transparent;
-  margin-bottom: -1px;
+  white-space: nowrap;
   transition: all var(--dur-2) var(--ease-out);
 }
 .tab:hover { color: var(--text-1); }
-.tab.on { color: var(--text-1); border-bottom-color: var(--brand); font-weight: 600; }
+.tab.on {
+  background: var(--bg-surface);
+  color: var(--text-1);
+  font-weight: 600;
+  box-shadow: var(--shadow-1);
+}
 
 /* 底部留白 = 固定 footer 的高度：滚到底时最后一个控件不会被 footer 压住 */
 .body { flex: 1; min-height: 0; overflow-y: auto; padding: 18px 24px 68px; scroll-padding-bottom: 24px; }
 
 .appearance {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 270px;
-  gap: 22px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
   align-items: start;
 }
 
@@ -729,7 +749,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 
 .field {
   display: grid;
-  grid-template-columns: 96px minmax(0, 1fr);
+  grid-template-columns: 84px minmax(0, 1fr);
   align-items: center;
   gap: 12px;
   margin-bottom: 12px;
@@ -744,15 +764,18 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 
 .form-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0 22px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
 }
 
 .shortcut-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0 22px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
 }
+/* 快捷键标签较长（如「上一页（副 2）」≈ 89px）：标签列加宽到 100px + 不折行，整行显示 */
+.shortcut-grid .field { grid-template-columns: 100px minmax(0, 1fr); }
+.shortcut-grid .field > label { white-space: nowrap; }
 .keycap-wrap { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .keycap-field {
   flex: 1 1 auto;
@@ -892,23 +915,39 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 
 .unit { font-size: var(--fs-2xs); color: var(--text-3); white-space: normal; }
 
-.seg { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+/* 分页方式分段控件：单行不换行（自适应 / 固定字数 / 200 / 字每页 在 420px 面板内排成一行；
+   极窄环境才退化为段内横向滚动，不撑破面板） */
+.seg {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.seg::-webkit-scrollbar { display: none; }
 
 .seg-item {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
+  flex: none;
   border: 1px solid var(--border-default);
   border-radius: 9px;
-  padding: 5px 10px;
+  padding: 5px 8px;
   font-size: var(--fs-xs);
   color: var(--text-2);
   cursor: pointer;
   background: var(--bg-surface);
+  white-space: nowrap;
   transition: all var(--dur-2) var(--ease-out);
 }
 .seg-item:has(input:checked) { border-color: var(--brand-line); background: var(--brand-soft); color: var(--brand-ink); font-weight: 600; }
 .seg-item input { accent-color: var(--brand); margin: 0; }
+/* 分段里的数字框与单位收紧并禁止折行，避免「字 / 页」掉到第二行 */
+.seg .input.num { width: 64px; padding: 0 6px; flex: none; }
+.seg .unit { flex: none; white-space: nowrap; }
 
 .check { display: inline-flex; align-items: center; gap: 7px; font-size: var(--fs-sm); color: var(--text-2); cursor: pointer; }
 .check input { width: 15px; height: 15px; accent-color: var(--brand); }
@@ -951,7 +990,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 .err { margin: 4px 0 0; font-size: var(--fs-xs); color: var(--danger-600); }
 .chapter-field { margin-top: 4px; }
 
-.preview-col { position: sticky; top: 0; }
+.preview-col { position: static; }
 
 .preview {
   display: flex;
@@ -985,13 +1024,35 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 .foot {
   flex: none;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 9px;
   padding: 12px 24px;
-  border-top: 1px solid var(--border-default);
-  background: var(--bg-inset);
+  border-top: 1px solid var(--border-subtle);
+  background: transparent;
 }
 
 .dirty { flex: 1; min-width: 120px; font-size: var(--fs-xs); color: var(--text-3); }
 .dirty.on { color: var(--warn-600); font-weight: 600; }
+
+/* ===== 浮玉：窄面板（420px）内部规则覆盖，防止 400px 破版 ===== */
+.appearance { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.preview-col { position: static; }
+.form-grid,
+.shortcut-grid { grid-template-columns: minmax(0, 1fr); }
+.field { grid-template-columns: 84px minmax(0, 1fr); }
+.tabs { flex-wrap: nowrap; overflow-x: auto; }
+.foot { flex-wrap: wrap; }
+/* 底部状态单独一行，三个按钮均分一行，窄面板也不挤爆 */
+.dirty { flex: 1 1 100%; min-width: 0; }
+.foot .btn { flex: 1 1 0; justify-content: center; }
+
+/* 无 backdrop-filter 时的兜底：玻璃不可用就退到近似实色，保证可读 */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .dialog {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background: var(--glass-2-solid);
+  }
+}
 </style>

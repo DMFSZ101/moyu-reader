@@ -13,4 +13,12 @@ initReaderController()
 installPluginEvents()
 startAutoUpdate()
 
+// 浮玉首帧主题：挂载前同步读 ui/theme 设置到 <html data-theme>，避免深色用户先闪一下浅色
+try {
+  const savedTheme = (window as any).utools?.dbStorage?.getItem('ui/theme')
+  document.documentElement.dataset.theme = savedTheme === 'dark' ? 'dark' : 'light'
+} catch {
+  document.documentElement.dataset.theme = 'light'
+}
+
 createApp(App).mount('#root')

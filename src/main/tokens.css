@@ -56,6 +56,7 @@
 
   /* ── 语义 · 品牌 ── */
   --brand:var(--jade-600);
+  --accent:var(--jade-600);
   --brand-hover:var(--jade-700);
   --brand-press:var(--jade-800);
   --brand-soft:var(--jade-50);
@@ -80,6 +81,8 @@
 
   /* ── 圆角 ── */
   --r-xs:6px; --r-sm:8px; --r-md:12px; --r-lg:16px; --r-xl:20px; --r-2xl:26px; --r-full:999px;
+  /* 浮玉圆角档位（只增不改：既有 --r-* 值保持不动，9 个未重构弹窗与 reader 共用） */
+  --r-fuyu-sm:9px; --r-fuyu-md:14px; --r-fuyu-lg:22px; --r-fuyu-xl:28px;
 
   /* ── 阴影（暖墨分层，不用纯黑） ── */
   --shadow-1:0 1px 2px rgba(28,26,21,.05),0 1px 1px rgba(28,26,21,.02);
@@ -87,6 +90,15 @@
   --shadow-3:0 2px 4px rgba(28,26,21,.04),0 16px 36px -12px rgba(28,26,21,.14);
   --shadow-4:0 4px 10px rgba(28,26,21,.05),0 28px 60px -20px rgba(28,26,21,.18);
   --shadow-brand:0 4px 12px -4px rgba(15,123,104,.26);
+
+  /* ── 浮玉玻璃材质 / 卡片阴影 ── */
+  --glass:rgba(252,251,248,.60);
+  --glass-2:rgba(252,251,248,.78);
+  --glass-border:rgba(255,255,255,.72);
+  --glass-solid:#FCFBF8;
+  --glass-2-solid:#FCFBF8;
+  --shadow-glass:0 18px 44px -22px rgba(28,26,21,.42), 0 2px 6px rgba(28,26,21,.05);
+  --shadow-card:0 1px 2px rgba(28,26,21,.05), 0 12px 26px -18px rgba(28,26,21,.3);
 
   /* ── 细边 / 高亮（克制使用） ── */
   --hairline:rgba(28,26,21,.08);
@@ -98,6 +110,9 @@
   --ease-out:cubic-bezier(.22,.7,.2,1);
   --ease-in-out:cubic-bezier(.4,0,.2,1);
   --ease-spring:cubic-bezier(.34,1.4,.64,1);
+  /* 浮玉弹簧（rail 胶囊 / 卡片悬停 / 视图切换） */
+  --spring:cubic-bezier(.22,1.28,.36,1);
+  --spring-soft:cubic-bezier(.22,1,.36,1);
 
   /* ── 焦点 ── */
   --ring:0 0 0 3px rgba(15,123,104,.22);
@@ -106,37 +121,83 @@
   --glow:rgba(15,123,104,.13);
 }
 
-/* ============ 暗色主题：重取墨底与更亮的玉，不是简单反相 ============ */
-[data-theme="dark"]{
-  --bg-app:#111110;
-  --bg-sunken:#0C0C0B;
-  --bg-surface:#1A1917;
-  --bg-raised:#23221F;
-  --bg-inset:#141312;
-  --bg-overlay:rgba(0,0,0,.6);
+/* ============ 暗色主题：重取墨底与更亮的玉，不是简单反相 ============
+   唯一 dark 块（选择器统一 html[data-theme="dark"]，不再叠第二套值）。
+   :root 的 --brand 保持 #0F7B68 不动（reader 共用 tokens.css），暗色下在此覆盖。 */
+html[data-theme="dark"]{
+  /* ── 表面 ── */
+  --bg-app:#131210;
+  --bg-sunken:#0f0e0c;
+  --bg-surface:#1e1c18;
+  --bg-raised:#23211c;
+  --bg-inset:#1a1815;
+  --bg-overlay:rgba(0,0,0,.62);
 
-  --text-1:#EDEAE1;
-  --text-2:#B7B2A4;
-  --text-3:#8A8577;
-  --text-4:#615E53;
+  /* ── 纸色（控件底 / 进度轨 / 骨架屏；沿用模拟稿 dark 值并补 400） ── */
+  --paper-0:#24221d;
+  --paper-25:#1f1d19;
+  --paper-50:#1c1a16;
+  --paper-100:#26241f;
+  --paper-200:#35322b;
+  --paper-300:#48443b;
+  --paper-400:#5f5a4e;
+
+  /* ── 文字（text-4 提亮到 #8f8a7c，10-11px 标签/占位符不再糊在深底上） ── */
+  --text-1:#f2eee4;
+  --text-2:#c9c2b2;
+  --text-3:#9a9484;
+  --text-4:#8f8a7c;
   --text-on-brand:#04231D;
 
-  --border-subtle:#22211E;
-  --border-default:#2E2D28;
-  --border-strong:#44423B;
+  /* ── 边线 ── */
+  --border-subtle:#26241f;
+  --border-default:#34312b;
+  --border-strong:#4a463d;
+  --hairline:rgba(255,255,255,.08);
 
-  --brand:#2FB39A;
-  --brand-hover:#3CC4AA;
-  --brand-press:#269C86;
+  /* ── 玉色（被组件直接引用的 jade-* 一并给暗色值：柱状图「今天」不再墨绿不可见） ── */
+  --jade-50:#12261f;
+  --jade-100:#173a30;
+  --jade-200:#225345;
+  --jade-300:#2f7564;
+  --jade-400:#4cb39b;
+  --jade-500:#2fb39a;
+  --jade-600:#2fb39a;
+  --jade-700:#3cc4aa;
+  --jade-800:#9fe6d2;
+  --jade-900:#5cc4ac;
+
+  /* ── 功能色（-600 提亮保证深底小字对比度 ≥ 4.5:1；-50 改深色半透明底） ── */
+  --success-600:#7fd6a4; --success-50:rgba(127,214,164,.14);
+  --warn-600:#f0c36d;    --warn-50:rgba(240,195,109,.16);
+  --danger-600:#ff8a80;  --danger-50:rgba(255,138,128,.15);
+  --info-600:#8ab8f0;    --info-50:rgba(138,184,240,.14);
+  --accent-600:#ffab8f;  --accent-500:#ff9d7c; --accent-50:rgba(255,171,143,.14);
+  --accent-soft:rgba(255,171,143,.10);
+  --accent-line:rgba(255,171,143,.30);
+
+  /* ── 品牌 ── */
+  --brand:#2fb39a;
+  --brand-hover:#3cc4aa;
+  --brand-press:#269c86;
   --brand-soft:rgba(47,179,154,.14);
   --brand-soft-2:rgba(47,179,154,.20);
   --brand-line:rgba(47,179,154,.40);
-  --brand-ink:#5BD0B8;
+  --brand-ink:#9fe6d2;
+  --accent:#4cb39b;
 
+  /* ── 玻璃材质 / 阴影 / 焦点（按模拟稿 dark 值） ── */
+  --glass:rgba(34,32,28,.58);
+  --glass-2:rgba(40,37,32,.80);
+  --glass-border:rgba(255,255,255,.12);
+  --glass-solid:rgba(34,32,28,.97);
+  --glass-2-solid:#26241f;
+  --shadow-glass:0 20px 48px -22px rgba(0,0,0,.75), 0 2px 8px rgba(0,0,0,.40);
+  --shadow-card:0 1px 2px rgba(0,0,0,.35), 0 14px 30px -18px rgba(0,0,0,.75);
   --shadow-1:0 1px 2px rgba(0,0,0,.40);
-  --shadow-2:0 2px 4px rgba(0,0,0,.30),0 6px 16px -4px rgba(0,0,0,.45);
-  --shadow-3:0 4px 8px rgba(0,0,0,.30),0 16px 32px -8px rgba(0,0,0,.55);
-  --shadow-4:0 8px 16px rgba(0,0,0,.35),0 32px 64px -16px rgba(0,0,0,.70);
+  --shadow-2:0 2px 4px rgba(0,0,0,.30), 0 6px 16px -4px rgba(0,0,0,.45);
+  --shadow-3:0 4px 8px rgba(0,0,0,.30), 0 16px 32px -8px rgba(0,0,0,.55);
+  --shadow-4:0 8px 16px rgba(0,0,0,.35), 0 32px 64px -16px rgba(0,0,0,.70);
   --shadow-brand:0 6px 16px -4px rgba(47,179,154,.28);
   --ring:0 0 0 3px rgba(47,179,154,.30);
   --glow:rgba(47,179,154,.12);

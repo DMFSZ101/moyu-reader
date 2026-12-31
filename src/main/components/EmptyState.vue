@@ -27,16 +27,18 @@ defineEmits<{
 </template>
 
 <style scoped>
+/* 浮玉外壳：空态在 .view-shelf（rail + topbar 之下）里垂直居中，外层留白随视口高度收敛 */
 .empty-state {
   flex: 1 1 auto;
   min-height: 0;
+  width: 100%;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 8px;
-  padding: 80px 16px;
+  padding: clamp(32px, 8vh, 80px) 16px;
   color: var(--text-3);
   font-size: 13px;
   text-align: center;

@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { Book } from '../shared/types'
 import { listBooks } from './storage'
 import { onReaderProgressChanged, onReaderToast, openBook, reopenAt, closeReader } from './readerController'
 import Header from './components/Header.vue'
+import Icon from './components/Icon.vue'
+import ImportButton from './components/ImportButton.vue'
 import Bookshelf from './components/Bookshelf.vue'
 import EmptyState from './components/EmptyState.vue'
 import ReaderSettingsDialog from './components/dialogs/ReaderSettingsDialog.vue'
@@ -22,6 +24,8 @@ import { searchHitPatch, type SearchAllHit } from './searchAll'
 import { applyMaskFromSettings, getMaskSettings, type MaskSettings } from './mask'
 import { runJunkCleanupOnce } from './junkCleanup'
 import { onBooksUpdated } from './autoUpdate'
+import { countUpdatedBooks } from './bookUpdates'
+import { getSources } from './sourceStore'
 
 function readBooks(): Book[] {
   try {
@@ -32,17 +36,56 @@ function readBooks(): Book[] {
   }
 }
 
+type MainView = 'shelf' | 'stats' | 'sources'
+const THEME_KEY = 'ui/theme'
+
+/** 读 ui/theme（读写都 try/catch；非 uTools 环境 / 读失败回退 light） */
+function readTheme(): 'light' | 'dark' {
+  try {
+    const raw = (window as any).utools?.dbStorage?.getItem(THEME_KEY)
+    return raw === 'dark' ? 'dark' : 'light'
+  } catch {
+    return 'light'
+  }
+}
+
+/** 应用到 <html data-theme>：tokens.css 的 dark 块靠它命中 */
+function applyThemeToDocument(next: 'light' | 'dark'): void {
+  try {
+    document.documentElement.dataset.theme = next
+  } catch {
+    /* 非浏览器环境忽略 */
+  }
+}
+
+function saveTheme(next: 'light' | 'dark'): void {
+  try {
+    ;(window as any).utools?.dbStorage?.setItem(THEME_KEY, next)
+  } catch {
+    /* 非 uTools 环境不持久化 */
+  }
+}
+
 const books = ref<Book[]>(readBooks())
+/** 主视图：书架 / 统计 / 书源（三视图 v-show 并存，切视图不卸载 Bookshelf，保留排序/分类/多选/滚动） */
+const view = ref<MainView>('shelf')
+/** 深浅外观：读写 ui/theme，默认 light */
+const theme = ref<'light' | 'dark'>(readTheme())
+applyThemeToDocument(theme.value)
 /** 顶部搜索框：实时过滤书架（Bookshelf 的 visibleBooks） */
 const shelfQuery = ref('')
+/** topbar 搜索输入框（Ctrl/Cmd+K 聚焦） */
+const searchInput = ref<HTMLInputElement | null>(null)
+/** 内容滚动容器（.content） */
+const contentEl = ref<HTMLElement | null>(null)
+/** 书源视图副标题用：进入书源视图时读一次 getSources().length（不轮询） */
+const sourceCount = ref(0)
 const settingsOpen = ref(false)
-const sourceManagerOpen = ref(false)
 const onlineSearchOpen = ref(false)
 const dailyRecommendOpen = ref(false)
 /** 「新章速览」（AI roadmap Step 4）：只由用户点有更新书的「新章速览」按钮才打开 */
 const newChapterBriefBook = ref<Book | null>(null)
 const legadoOpen = ref(false)
-const statsOpen = ref(false)
 const backupOpen = ref(false)
 const maskOpen = ref(false)
 const globalSearchOpen = ref(false)
@@ -54,6 +97,51 @@ const sourceSwitchBook = ref<Book | null>(null)
 const preloadDiag = ref('')
 /** 页面未捕获异常横幅（unhandledrejection / window error） */
 const runtimeDiag = ref('')
+
+/** topbar 标题 / 副标题（按当前视图给确定文案；统计为静态，不复制统计逻辑） */
+const updatedCount = computed(() => countUpdatedBooks(books.value))
+const viewTitle = computed(() => (view.value === 'stats' ? '统计' : view.value === 'sources' ? '书源' : '书架'))
+const viewSub = computed(() => {
+  if (view.value === 'stats') return '阅读统计'
+  if (view.value === 'sources') return `${sourceCount.value} 个书源 · 全部保存在本机`
+  return `${books.value.length} 本在架 · ${updatedCount.value} 本有更新`
+})
+
+function refreshSourceCount(): void {
+  try {
+    sourceCount.value = getSources().length
+  } catch {
+    sourceCount.value = 0
+  }
+}
+watch(view, (next) => {
+  if (next === 'sources') refreshSourceCount()
+})
+
+/** 深浅外观切换：即时改 documentElement.dataset.theme 并写回 ui/theme */
+function toggleTheme(): void {
+  const next = theme.value === 'dark' ? 'light' : 'dark'
+  theme.value = next
+  applyThemeToDocument(next)
+  saveTheme(next)
+}
+
+function clearShelfQuery(): void {
+  shelfQuery.value = ''
+  nextTick(() => searchInput.value?.focus())
+}
+
+/** Ctrl/Cmd+K：非书架视图先切回书架再聚焦 topbar 搜索框（全局唯一监听，Bookshelf 旧监听已删） */
+function onGlobalKeydown(ev: KeyboardEvent): void {
+  if (!(ev.ctrlKey || ev.metaKey) || ev.altKey) return
+  if (ev.key !== 'k' && ev.key !== 'K') return
+  ev.preventDefault()
+  if (view.value !== 'shelf') view.value = 'shelf'
+  nextTick(() => {
+    searchInput.value?.focus()
+    searchInput.value?.select()
+  })
+}
 
 function buildPreloadDiag(): string {
   const w = window as any
@@ -94,6 +182,9 @@ function reload() {
 function onBackupImported() {
   reload()
   maskSettings.value = applyMaskFromSettings()
+  // 备份也覆盖 ui/theme（BACKUP_PREFIXES 含 ui/）：恢复后重读并重放主题，不用重启
+  theme.value = readTheme()
+  applyThemeToDocument(theme.value)
 }
 
 function handleOpen(book: Book) {
@@ -134,10 +225,10 @@ function closeChapterDialog() {
   reload()
 }
 
-/** 在线搜书弹窗里的「书源管理」入口：关掉搜索弹窗并打开书源管理 */
+/** 在线搜书弹窗里的「书源管理」入口：关掉搜索弹窗并切到书源视图 */
 function openSourcesFromSearch() {
   onlineSearchOpen.value = false
-  sourceManagerOpen.value = true
+  view.value = 'sources'
 }
 
 /** 跨书全文搜索：带搜索词打开弹窗；点中一条命中 → 写回 book 的进度补丁并重开阅读器。 */
@@ -182,10 +273,13 @@ onMounted(() => {
       toastTimer = null
     }, 3000)
   })
+  refreshSourceCount()
+  window.addEventListener('keydown', onGlobalKeydown)
 })
 onUnmounted(() => {
   window.removeEventListener('error', onWindowError)
   window.removeEventListener('unhandledrejection', onUnhandledRejection)
+  window.removeEventListener('keydown', onGlobalKeydown)
   offProgress?.()
   offProgress = null
   offBooksUpdated?.()
@@ -203,37 +297,153 @@ defineExpose({ reload })
   <div class="app">
     <div v-if="preloadDiag" id="preload-diag" class="preload-diag" role="alert">{{ preloadDiag }}</div>
     <div v-if="runtimeDiag" id="runtime-diag" class="runtime-diag" role="alert">{{ runtimeDiag }}</div>
-    <!-- v11 顶栏只留品牌；搜索 / 更多 / 操作全部下移到 Bookshelf 的白色工具面板 -->
-    <Header :mask="maskSettings" />
-    <Bookshelf
-      v-if="books.length"
-      v-model:query="shelfQuery"
-      :books="books"
-      @imported="reload"
-      @online-search="onlineSearchOpen = true"
-      @daily-recommend="dailyRecommendOpen = true"
-      @settings="settingsOpen = true"
-      @sources="sourceManagerOpen = true"
-      @legado="legadoOpen = true"
-      @stats="statsOpen = true"
-      @backup="backupOpen = true"
-      @global-search="openGlobalSearch"
-      @mask="maskOpen = true"
-      @close-reader="onCloseReader"
-      @open="handleOpen"
-      @chapters="openChapters"
-      @search="openSearch"
-      @switch-source="openSourceSwitch"
-      @new-chapter-brief="openNewChapterBrief"
-      @changed="reload"
-    />
-    <EmptyState v-else @imported="reload" @search="onlineSearchOpen = true" />
+
+    <!-- 浮玉环境光（松玉 / 暖杏 / 浅松玉）：纯装饰，不拦截点击 -->
+    <div class="amb amb-a" aria-hidden="true"></div>
+    <div class="amb amb-b" aria-hidden="true"></div>
+    <div class="amb amb-c" aria-hidden="true"></div>
+
+    <!-- 左侧玻璃 rail：品牌 / 三视图导航 / 深浅外观 + 阅读设置 -->
+    <aside class="rail glass" aria-label="主导航">
+      <Header :mask="maskSettings" />
+      <nav class="rail-nav" aria-label="视图">
+        <i class="rail-pill" aria-hidden="true" :style="{ '--rail-i': view === 'shelf' ? 0 : view === 'stats' ? 1 : 2 }"></i>
+        <button
+          type="button"
+          class="rail-btn"
+          :class="{ on: view === 'shelf' }"
+          data-view="shelf"
+          aria-label="书架"
+          :aria-current="view === 'shelf' ? 'page' : undefined"
+          @click="view = 'shelf'"
+        >
+          <Icon name="i-book" :size="20" />
+          <span class="rail-label">书架</span>
+        </button>
+        <button
+          type="button"
+          class="rail-btn"
+          :class="{ on: view === 'stats' }"
+          data-view="stats"
+          aria-label="统计"
+          :aria-current="view === 'stats' ? 'page' : undefined"
+          @click="view = 'stats'"
+        >
+          <Icon name="i-chart" :size="20" />
+          <span class="rail-label">统计</span>
+        </button>
+        <button
+          type="button"
+          class="rail-btn"
+          :class="{ on: view === 'sources' }"
+          data-view="sources"
+          aria-label="书源"
+          :aria-current="view === 'sources' ? 'page' : undefined"
+          @click="view = 'sources'"
+        >
+          <Icon name="i-db" :size="20" />
+          <span class="rail-label">书源</span>
+        </button>
+      </nav>
+      <div class="rail-grow"></div>
+      <div class="rail-foot">
+        <button
+          type="button"
+          class="rail-theme"
+          :aria-label="theme === 'dark' ? '深浅外观：当前深色，切换到浅色' : '深浅外观：当前浅色，切换到深色'"
+          :aria-pressed="theme === 'dark'"
+          @click="toggleTheme"
+        >
+          <!-- 内联 SVG 画太阳/月亮：不动 icon-sprite（保持 49 个 symbol） -->
+          <svg v-if="theme === 'dark'" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="4.2" />
+            <path d="M12 2.8v2.4M12 18.8v2.4M4.3 4.3l1.7 1.7M18 18l1.7 1.7M2.8 12h2.4M18.8 12h2.4M4.3 19.7L6 18M18 6l1.7-1.7" />
+          </svg>
+          <svg v-else viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M20.5 14.5A8.5 8.5 0 019.5 3.5a8.5 8.5 0 1011 11z" />
+          </svg>
+          <span class="rail-tip">深浅外观</span>
+        </button>
+        <button type="button" class="rail-settings" aria-label="阅读设置" @click="settingsOpen = true">
+          <Icon name="i-sliders" :size="19" />
+          <span class="rail-tip">阅读设置</span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- 主舞台：玻璃 topbar + 内容区（书架内部滚动，统计/书源由 .content 滚动） -->
+    <div class="stage">
+      <header class="topbar glass">
+        <div class="tb-title">
+          <h1>{{ viewTitle }}</h1>
+          <span class="tb-sub">{{ viewSub }}</span>
+        </div>
+        <div class="tb-grow"></div>
+        <div v-show="view === 'shelf'" class="tb-search">
+          <Icon name="i-search" :size="15" />
+          <input
+            ref="searchInput"
+            v-model="shelfQuery"
+            type="search"
+            class="tb-search-input"
+            aria-label="搜索书架"
+            placeholder="搜索书名、作者或分类"
+            autocomplete="off"
+            spellcheck="false"
+            @keydown.enter.prevent="openGlobalSearch(shelfQuery)"
+            @keydown.esc.prevent="clearShelfQuery"
+          />
+          <button v-if="shelfQuery" type="button" class="tb-search-clear" aria-label="清空搜索" @click="clearShelfQuery">
+            <Icon name="i-x" :size="12" />
+          </button>
+          <!-- F5：有搜索值时不显示 Ctrl K 提示，只留 × 清除按钮，避免 topbar 搜索区拥挤 -->
+          <kbd v-if="!shelfQuery" class="tb-kbd" aria-hidden="true">Ctrl K</kbd>
+        </div>
+        <ImportButton class="import-btn" title="导入书籍" aria-label="导入书籍" @imported="reload">
+          <Icon name="i-plus" :size="15" />
+          <span>导入</span>
+        </ImportButton>
+      </header>
+
+      <main ref="contentEl" class="content" :class="'content--' + view">
+        <div class="view-shelf" v-show="view === 'shelf'">
+          <Bookshelf
+            v-if="books.length"
+            v-model:query="shelfQuery"
+            :books="books"
+            @imported="reload"
+            @online-search="onlineSearchOpen = true"
+            @daily-recommend="dailyRecommendOpen = true"
+            @settings="settingsOpen = true"
+            @sources="view = 'sources'"
+            @legado="legadoOpen = true"
+            @stats="view = 'stats'"
+            @backup="backupOpen = true"
+            @global-search="openGlobalSearch"
+            @mask="maskOpen = true"
+            @close-reader="onCloseReader"
+            @open="handleOpen"
+            @chapters="openChapters"
+            @search="openSearch"
+            @switch-source="openSourceSwitch"
+            @new-chapter-brief="openNewChapterBrief"
+            @changed="reload"
+          />
+          <EmptyState v-else @imported="reload" @search="onlineSearchOpen = true" />
+        </div>
+        <div class="view-embed" v-show="view === 'stats'">
+          <StatsDialog embedded @close="view = 'shelf'" />
+        </div>
+        <div class="view-embed" v-show="view === 'sources'">
+          <SourceManagerDialog embedded @close="view = 'shelf'" />
+        </div>
+      </main>
+    </div>
   </div>
   <Transition name="toast">
     <div v-if="toast" class="main-toast" role="status" aria-live="polite">{{ toast }}</div>
   </Transition>
   <ReaderSettingsDialog v-if="settingsOpen" @close="settingsOpen = false" />
-  <SourceManagerDialog v-if="sourceManagerOpen" @close="sourceManagerOpen = false" />
   <OnlineSearchDialog
     v-if="onlineSearchOpen"
     @close="onlineSearchOpen = false"
@@ -245,7 +455,7 @@ defineExpose({ reload })
     :books="books"
     @close="dailyRecommendOpen = false"
     @added="reload"
-    @open-sources="dailyRecommendOpen = false; sourceManagerOpen = true"
+    @open-sources="dailyRecommendOpen = false; view = 'sources'"
   />
   <NewChapterBriefDialog
     v-if="newChapterBriefBook"
@@ -254,7 +464,6 @@ defineExpose({ reload })
     @close="newChapterBriefBook = null"
   />
   <LegadoDialog v-if="legadoOpen" @close="legadoOpen = false" @synced="reload" />
-  <StatsDialog v-if="statsOpen" @close="statsOpen = false" />
   <BackupDialog v-if="backupOpen" @close="backupOpen = false" @imported="onBackupImported" />
   <MaskDialog v-if="maskOpen" @close="maskOpen = false" @saved="maskSettings = $event" />
   <GlobalSearchDialog
@@ -282,17 +491,328 @@ defineExpose({ reload })
 
 <style scoped>
 .app {
+  position: relative;
   display: flex;
-  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
   height: 100vh;
   min-height: 0;
+  padding: 16px;
   overflow: hidden;
+  isolation: isolate;
+}
+
+/* ── 浮玉环境光（松玉 / 暖杏 / 浅松玉）：纯装饰，不拦截点击 ── */
+.amb {
+  position: absolute;
+  border-radius: 50%;
+  pointer-events: none;
+  z-index: 0;
+  opacity: .62;
+  transition: opacity .8s var(--ease-out);
+}
+.amb-a {
+  width: 560px;
+  height: 560px;
+  left: 4%;
+  top: -240px;
+  background: radial-gradient(circle, rgba(185, 226, 211, .55), rgba(185, 226, 211, 0) 68%);
+}
+.amb-b {
+  width: 480px;
+  height: 480px;
+  right: -130px;
+  top: 8%;
+  background: radial-gradient(circle, rgba(236, 220, 196, .55), rgba(236, 220, 196, 0) 68%);
+}
+.amb-c {
+  width: 560px;
+  height: 560px;
+  left: 28%;
+  bottom: -320px;
+  background: radial-gradient(circle, rgba(207, 224, 232, .40), rgba(207, 224, 232, 0) 68%);
+}
+html[data-theme="dark"] .amb { opacity: .3; }
+
+/* ── 左侧玻璃 rail（材质由全局 .glass 提供） ── */
+.rail {
+  position: relative;
+  z-index: 5;
+  flex: none;
+  width: 78px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 14px 0 12px;
+  border-radius: 26px;
+  transition: width .35s var(--spring-soft), border-radius .35s var(--spring-soft);
+}
+
+.rail-nav {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--rail-gap, 6px);
+  width: 100%;
+  margin-top: 18px;
+  padding: 0 9px;
+}
+.rail-pill {
+  position: absolute;
+  left: 9px;
+  right: 9px;
+  top: 0;
+  height: var(--rail-h, 54px);
+  border-radius: 16px;
+  z-index: 0;
+  background: var(--bg-surface);
+  box-shadow: 0 1px 2px rgba(28, 26, 21, .06), 0 8px 18px -10px rgba(28, 26, 21, .35);
+  transform: translateY(calc(var(--rail-i, 0) * (var(--rail-h, 54px) + var(--rail-gap, 6px))));
+  transition: transform .55s var(--spring);
+  pointer-events: none;
+}
+html[data-theme="dark"] .rail-pill {
+  background: rgba(255, 255, 255, .11);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, .09) inset;
+}
+.rail-btn {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  height: var(--rail-h, 54px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 0;
+  border: none;
+  border-radius: 16px;
+  background: transparent;
+  color: var(--text-3);
+  transition: color .3s var(--ease-out), transform .3s var(--spring);
+}
+.rail-btn:hover { color: var(--text-1); }
+.rail-btn:active { transform: scale(.93); }
+.rail-btn.on { color: var(--accent); }
+.rail-label {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: .04em;
+  line-height: 1;
+}
+.rail-grow { flex: 1; min-height: 8px; }
+.rail-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  padding: 0 9px;
+}
+.rail-foot button {
+  position: relative;
+  width: 100%;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: none;
+  border-radius: 14px;
+  background: transparent;
+  color: var(--text-3);
+  transition: background-color .2s var(--ease-out), color .2s var(--ease-out), transform .3s var(--spring);
+}
+.rail-foot button:hover { background: rgba(28, 26, 21, .06); color: var(--text-1); }
+html[data-theme="dark"] .rail-foot button:hover { background: rgba(255, 255, 255, .08); }
+.rail-foot button:active { transform: scale(.92); }
+.rail-foot button svg {
+  width: 19px;
+  height: 19px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.rail-tip {
+  position: absolute;
+  left: calc(100% + 8px);
+  top: 50%;
+  transform: translate(-6px, -50%);
+  opacity: 0;
+  pointer-events: none;
+  white-space: nowrap;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-1);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  padding: 5px 9px;
+  border-radius: 9px;
+  box-shadow: 0 8px 18px -10px rgba(0, 0, 0, .3);
+  transition: opacity .22s var(--spring), transform .22s var(--spring);
+  z-index: 30;
+}
+.rail-foot button:hover .rail-tip,
+.rail-foot button:focus-visible .rail-tip { opacity: 1; transform: translate(0, -50%); }
+
+/* ── 主舞台：topbar + content ── */
+.stage {
+  position: relative;
+  z-index: 2;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.topbar {
+  position: relative;
+  z-index: 6;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 56px;
+  padding: 10px 12px 10px 20px;
+  border-radius: 24px;
+}
+.tb-title {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+.tb-title h1 {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: .04em;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.tb-sub {
+  font-size: 12px;
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tb-grow { flex: 1; min-width: 4px; }
+
+.tb-search {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  width: min(272px, 32vw);
+  min-width: 168px;
+  padding: 0 8px 0 12px;
+  border-radius: 12px;
+  background: rgba(28, 26, 21, .05);
+  color: var(--text-3);
+  font-size: 12.5px;
+  transition: background-color .2s var(--ease-out), box-shadow .2s var(--ease-out), color .2s var(--ease-out);
+}
+html[data-theme="dark"] .tb-search { background: rgba(255, 255, 255, .07); }
+.tb-search:hover { background: rgba(28, 26, 21, .085); color: var(--text-2); }
+html[data-theme="dark"] .tb-search:hover { background: rgba(255, 255, 255, .10); }
+.tb-search:focus-within {
+  background: var(--bg-surface);
+  color: var(--text-1);
+  box-shadow: var(--ring);
+}
+.tb-search-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text-1);
+  font-size: 12.5px;
+}
+.tb-search-input::placeholder { color: var(--text-4); }
+.tb-search-input::-webkit-search-cancel-button { display: none; }
+.tb-search-clear {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: rgba(28, 26, 21, .08);
+  color: var(--text-3);
+  transition: background-color .2s var(--ease-out), color .2s var(--ease-out);
+}
+html[data-theme="dark"] .tb-search-clear { background: rgba(255, 255, 255, .10); }
+.tb-search-clear:hover { background: rgba(28, 26, 21, .14); color: var(--text-1); }
+.tb-kbd {
+  flex: none;
+  font-family: var(--font-sans);
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--text-4);
+  border: 1px solid var(--border-subtle);
+  border-radius: 5px;
+  padding: 1px 5px;
+  background: var(--paper-50);
+  white-space: nowrap;
+}
+.topbar :deep(.import-wrap) { flex: none; }
+
+/* ── 内容区：shelf 视图 overflow hidden（Bookshelf 内部 .list-scroll 滚动）；
+   统计 / 书源嵌入视图由 .content 自己滚动（W2/W3 契约） ── */
+.content {
+  position: relative;
+  z-index: 1;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 2px 12px 22px;
+  scroll-behavior: smooth;
+}
+.content--shelf { overflow: hidden; padding: 0; }
+.content--stats,
+.content--sources { overflow-y: auto; }
+
+.view-shelf {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.view-shelf > :deep(*) {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+}
+.view-embed {
+  flex: none;
+  width: 100%;
+  max-width: 1120px;
+  min-width: 0;
+  margin: 0 auto;
+  padding: 2px 0 4px;
 }
 
 .preload-diag,
 .runtime-diag {
-  position: sticky;
+  position: fixed;
   top: 0;
+  left: 0;
+  right: 0;
   z-index: 999;
   padding: 8px 14px;
   background: #c62828;
@@ -322,4 +842,32 @@ defineExpose({ reload })
 .toast-leave-active { transition: opacity .15s ease, transform .15s ease; }
 .toast-enter-from,
 .toast-leave-to { opacity: 0; transform: translate(-50%, 6px); }
+
+/* ── 窄窗：rail 收成图标宽度（文案隐藏），topbar/内容留白收紧 ── */
+@media (max-width: 1000px) {
+  .app { padding: 12px; gap: 10px; }
+  .rail { width: 68px; border-radius: 22px; }
+  .rail-nav { padding: 0 7px; }
+  .rail-pill { left: 7px; right: 7px; border-radius: 14px; }
+  .rail-foot { padding: 0 7px; }
+  .tb-search { width: min(220px, 30vw); min-width: 140px; }
+}
+@media (max-width: 860px) {
+  .app { padding: 10px; gap: 8px; }
+  .rail { --rail-h: 50px; width: 58px; padding: 10px 0; border-radius: 20px; }
+  .rail-nav { margin-top: 12px; padding: 0 6px; }
+  .rail-pill { left: 6px; right: 6px; border-radius: 14px; }
+  .rail-label { display: none; }
+  .rail-foot { gap: 4px; padding: 0 6px; }
+  .rail-foot button { height: 40px; border-radius: 12px; }
+  .topbar { min-height: 52px; padding: 8px 8px 8px 14px; gap: 8px; border-radius: 20px; }
+  .tb-title h1 { font-size: 17px; }
+  .tb-kbd { display: none; }
+  .content { padding: 2px 8px 16px; }
+  .content--shelf { padding: 0; }
+}
+@media (max-width: 620px) {
+  .tb-sub { display: none; }
+  .tb-search { width: 100%; min-width: 0; }
+}
 </style>
