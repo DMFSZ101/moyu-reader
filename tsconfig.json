@@ -10,7 +10,7 @@
     "esModuleInterop": true,
     "allowSyntheticDefaultImports": true,
     "noEmit": true,
-    "types": ["node"]
+    "types": ["node", "utools-api-types"]
   },
   "include": ["src", "node", "scripts", "test"]
 }

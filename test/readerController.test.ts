@@ -30,6 +30,7 @@ function makeWin() {
     setResizable: vi.fn(),
     setAlwaysOnTop: vi.fn(),
     isVisible: () => win.visible,
+    setContentProtection: vi.fn(),
     hide: vi.fn(() => {
       win.visible = false
     }),
@@ -928,5 +929,23 @@ describe('readerController: local chapter-end reopen blank-page regression', () 
     expect(content).toMatchObject({ kind: 'content', dir: 'prev', text })
     messageHandler!({ kind: 'pageShown', count: 10, dir: 'prev' })
     expect(getBook('b1')!.progress).toBe(text.length - 10)
+  })
+})
+
+describe('readerController: 摸鱼模式 → 阅读器窗口内容保护（J）', () => {
+  it('applies setContentProtection(true) when mask is enabled on window creation and false after disabling', async () => {
+    store.set('ui/mask', { enabled: true, title: '工作台 · 待办与周报', brandName: '工作台', hideIcon: false, icon: '' })
+    const { rec } = await openBookAt('第一章 开头\n正文')
+    expect(rec.win.setContentProtection).toHaveBeenCalledWith(true)
+    store.set('ui/mask', { enabled: false, title: '工作台 · 待办与周报', brandName: '工作台', hideIcon: false, icon: '' })
+    rc.applyReaderContentProtection()
+    expect(rec.win.setContentProtection).toHaveBeenLastCalledWith(false)
+  })
+
+  it('skips silently when the window lacks setContentProtection (older uTools)', async () => {
+    store.set('ui/mask', { enabled: true, title: 'x', brandName: 'y', hideIcon: false, icon: '' })
+    const { rec } = await openBookAt('第一章 开头\n正文')
+    delete (rec.win as any).setContentProtection
+    expect(() => rc.applyReaderContentProtection()).not.toThrow()
   })
 })

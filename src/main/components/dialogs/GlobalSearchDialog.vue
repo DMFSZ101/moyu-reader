@@ -3,6 +3,7 @@ import { nextTick, onMounted, onUnmounted, ref } from 'vue'
 import Icon from '../Icon.vue'
 import type { Book } from '../../../shared/types'
 import { searchAllBooks, splitSnippet, type SearchAllHit } from '../../searchAll'
+import { excerptText, pasteExcerpt } from '../../systemAssist'
 
 const props = defineProps<{ books: Book[]; initialQuery?: string }>()
 const emit = defineEmits<{
@@ -17,6 +18,7 @@ const searched = ref(false)
 const progress = ref('')
 const error = ref('')
 const inputEl = ref<HTMLInputElement | null>(null)
+const pasteNote = ref('')
 
 async function runSearch(): Promise<void> {
   const kw = keyword.value.trim()
@@ -44,6 +46,12 @@ async function runSearch(): Promise<void> {
 function openHit(hit: SearchAllHit): void {
   const book = props.books.find((b) => b.id === hit.bookId)
   if (book) emit('open-hit', { book, hit })
+}
+
+/** 把这条搜索摘录（书名/章名/局部片段）粘贴到调用前正在使用的外部应用窗口。 */
+function pasteHit(hit: SearchAllHit): void {
+  const res = pasteExcerpt(excerptText({ bookName: hit.bookName, chapter: hit.chapter, snippet: hit.snippet }))
+  pasteNote.value = res.ok ? '摘录已粘贴到之前使用的外部应用窗口' : String(res.error || '粘贴失败')
 }
 
 function onKeydown(e: KeyboardEvent): void {
@@ -102,18 +110,22 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
         <div v-else-if="error" class="state err">{{ error }}</div>
         <template v-else-if="searched">
           <div v-if="results.length" class="count">找到 {{ results.length }} 条结果</div>
+          <p v-if="pasteNote" class="paste-note" role="status">{{ pasteNote }}</p>
           <ul v-if="results.length" class="hits">
             <li v-for="(hit, i) in results" :key="`${hit.bookId}:${hit.index}:${i}`">
-              <button class="hit" type="button" @click="openHit(hit)">
-                <span class="hit-book"><Icon name="i-book" :size="13" aria-hidden="true" />{{ hit.bookName }}</span>
-                <span v-if="hit.chapter" class="hit-chapter">{{ hit.chapter }}</span>
-                <span class="hit-snippet">
-                  <template v-if="snippetParts(hit.snippet).match">
-                    {{ snippetParts(hit.snippet).pre }}<mark>{{ snippetParts(hit.snippet).match }}</mark>{{ snippetParts(hit.snippet).post }}
-                  </template>
-                  <template v-else>{{ hit.snippet }}</template>
-                </span>
-              </button>
+              <div class="hit-row">
+                <button class="hit" type="button" @click="openHit(hit)">
+                  <span class="hit-book"><Icon name="i-book" :size="13" aria-hidden="true" />{{ hit.bookName }}</span>
+                  <span v-if="hit.chapter" class="hit-chapter">{{ hit.chapter }}</span>
+                  <span class="hit-snippet">
+                    <template v-if="snippetParts(hit.snippet).match">
+                      {{ snippetParts(hit.snippet).pre }}<mark>{{ snippetParts(hit.snippet).match }}</mark>{{ snippetParts(hit.snippet).post }}
+                    </template>
+                    <template v-else>{{ hit.snippet }}</template>
+                  </span>
+                </button>
+                <button class="hit-paste" type="button" title="把这条局部摘录粘贴到之前使用的外部应用窗口" @click="pasteHit(hit)">摘录到前台</button>
+              </div>
             </li>
           </ul>
           <div v-else class="state">没有找到包含「{{ keyword.trim() }}」的内容</div>
@@ -183,14 +195,23 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 .state { padding: 30px 12px; text-align: center; color: var(--text-3); font-size: var(--fs-xs); }
 .state.err { color: var(--accent-600); }
 .count { font-size: var(--fs-2xs); color: var(--text-3); margin: 2px 0 8px; }
+.paste-note { margin: 0 0 8px; padding: 6px 9px; border-radius: 9px; background: var(--brand-soft); border: 1px solid var(--brand-line); color: var(--brand-ink); font-size: var(--fs-2xs); line-height: 1.5; }
 .hits { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.hit-row { display: flex; align-items: stretch; gap: 6px; min-width: 0; }
 .hit {
-  width: 100%; text-align: left; border: 1px solid var(--border-subtle);
+  flex: 1; min-width: 0; text-align: left; border: 1px solid var(--border-subtle);
   border-radius: 12px; background: var(--bg-surface); padding: 10px 12px;
   display: flex; flex-direction: column; gap: 4px;
   transition: all var(--dur-2) var(--ease-out);
 }
 .hit:hover { border-color: var(--brand-line); background: var(--brand-soft); }
+.hit-paste {
+  flex: none; max-width: 92px; padding: 8px 9px; border: 1px solid var(--border-default);
+  border-radius: 12px; background: var(--bg-surface); color: var(--text-2);
+  font-size: var(--fs-2xs); line-height: 1.35; white-space: normal;
+  transition: all var(--dur-2) var(--ease-out);
+}
+.hit-paste:hover { border-color: var(--brand-line); color: var(--brand-ink); background: var(--brand-soft); }
 .hit-book { display: inline-flex; align-items: center; gap: 5px; font-size: var(--fs-xs); font-weight: 700; font-family: var(--font-serif); color: var(--text-1); }
 .hit-chapter { font-size: var(--fs-2xs); color: var(--brand-ink); }
 .hit-snippet { font-size: var(--fs-xs); color: var(--text-2); line-height: 1.65; }

@@ -10,8 +10,10 @@
 // 本文件只放纯逻辑 + 薄编排（依赖可注入，便于单测）；弹窗在 components/dialogs/NewChapterBriefDialog.vue。
 
 import type { Book, ChapterItem } from '../shared/types'
+import { briefCacheRef } from '../shared/cache-keys'
+import { readCacheText, removeCacheText, writeCacheText } from './localCache'
 import type { AiChatMessage } from './readerAi'
-import { getUtoolsAi, limitAiText, readAiSettings, sanitizeAiText } from './readerAi'
+import { buildAiCallOptions, getUtoolsAi, limitAiText, readAiSettings, sanitizeAiText } from './readerAi'
 import { getChapters } from './chapters'
 import { readOnlineMenuCache } from './readerOnline'
 import { readBatchCacheEntry } from './batchCache'
@@ -134,7 +136,7 @@ export function normalizeNewChapterBriefCache(raw: unknown): NewChapterBriefCach
 
 export function readNewChapterBriefCache(): NewChapterBriefCache {
   try {
-    const raw = briefStorage()?.getItem(NEW_CHAPTER_BRIEF_CACHE_KEY)
+    const raw = readCacheText(briefCacheRef())
     if (raw == null) return {}
     return normalizeNewChapterBriefCache(raw)
   } catch {
@@ -144,8 +146,7 @@ export function readNewChapterBriefCache(): NewChapterBriefCache {
 
 export function writeNewChapterBriefCache(cache: NewChapterBriefCache): void {
   try {
-    // JSON 往返拍平：Vue reactive Proxy 直接给 dbStorage 会 structured clone 报错
-    briefStorage()?.setItem(NEW_CHAPTER_BRIEF_CACHE_KEY, JSON.parse(JSON.stringify(cache)))
+    writeCacheText(briefCacheRef(), JSON.stringify(cache))
   } catch {
     /* 缓存写失败不影响展示 */
   }
@@ -173,7 +174,7 @@ export function setNewChapterBriefCached(key: string, text: string, chapterTitle
 
 export function clearNewChapterBriefCache(): void {
   try {
-    briefStorage()?.removeItem(NEW_CHAPTER_BRIEF_CACHE_KEY)
+    removeCacheText(briefCacheRef())
   } catch {
     /* ignore */
   }
@@ -257,7 +258,8 @@ export function splitNewChapterBriefBullets(text: unknown): string[] {
 
 export interface NewChapterBriefAiOptions {
   messages: AiChatMessage[]
-  reasoning_effort: 'none'
+  model?: string
+  reasoning_effort?: 'none'
 }
 export type NewChapterBriefAi = (options: NewChapterBriefAiOptions) => unknown
 
@@ -417,7 +419,7 @@ export async function generateNewChapterBrief(opts: GenerateNewChapterBriefOptio
   })
 
   try {
-    const res: any = await ai({ messages, reasoning_effort: 'none' })
+    const res: any = await ai(buildAiCallOptions({ ...settings, sendBookTitle }, messages))
     const raw = typeof res === 'string' ? res : res && typeof res.content === 'string' ? res.content : ''
     const text = parseNewChapterBriefText(raw)
     if (!text) return fail('empty', 'AI 没有返回内容，请再试一次')

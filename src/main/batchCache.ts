@@ -7,6 +7,8 @@
 //   reader/<id>/batch-cache/<index> → JSON BatchCacheEntry { index, title, content }
 // 每章一条的好处：中途取消/失败时已完成的章节仍保留，不必每章把整本 JSON 重新序列化一遍。
 import type { Book, ChapterItem } from '../shared/types'
+import { batchEntryRef, batchIndexRef } from '../shared/cache-keys'
+import { readCacheText, removeCacheText, writeCacheText } from './localCache'
 import { buildExportText, type ExportChapterPart } from '../shared/exportText'
 import { getLegadoConfig } from './legadoSync'
 import { fetchLegadoChapter } from './readerLegado'
@@ -75,7 +77,7 @@ export function parseBatchCacheIndices(raw: unknown): number[] {
 
 export function readBatchCacheIndices(bookId: string): number[] {
   try {
-    return parseBatchCacheIndices(window.utools.dbStorage.getItem(batchCacheKey(bookId)))
+    return parseBatchCacheIndices(readCacheText(batchIndexRef(bookId)))
   } catch (e) {
     console.error('读取批量缓存清单失败:', e)
     return []
@@ -84,7 +86,7 @@ export function readBatchCacheIndices(bookId: string): number[] {
 
 export function readBatchCacheEntry(bookId: string, index: number): BatchCacheEntry | null {
   try {
-    const entry = parseBatchCacheEntry(window.utools.dbStorage.getItem(batchCacheEntryKey(bookId, index)))
+    const entry = parseBatchCacheEntry(readCacheText(batchEntryRef(bookId, index)))
     return entry && entry.index === index ? entry : null
   } catch (e) {
     console.error('读取批量缓存失败:', e)
@@ -96,12 +98,12 @@ export function readBatchCacheEntry(bookId: string, index: number): BatchCacheEn
 export function writeBatchCacheEntry(bookId: string, index: number, title: string, content: string): boolean {
   try {
     const entry: BatchCacheEntry = { index, title: String(title ?? ''), content: String(content ?? '') }
-    window.utools.dbStorage.setItem(batchCacheEntryKey(bookId, index), JSON.stringify(entry))
+    if (!writeCacheText(batchEntryRef(bookId, index), JSON.stringify(entry))) return false
     const indices = readBatchCacheIndices(bookId)
     if (!indices.includes(index)) {
       indices.push(index)
       indices.sort((a, b) => a - b)
-      window.utools.dbStorage.setItem(batchCacheKey(bookId), JSON.stringify(indices))
+      if (!writeCacheText(batchIndexRef(bookId), JSON.stringify(indices))) return false
     }
     return true
   } catch (e) {
@@ -114,8 +116,8 @@ export function writeBatchCacheEntry(bookId: string, index: number, title: strin
 export function clearBatchCache(bookId: string): number {
   try {
     const indices = readBatchCacheIndices(bookId)
-    for (const i of indices) window.utools.dbStorage.removeItem(batchCacheEntryKey(bookId, i))
-    window.utools.dbStorage.removeItem(batchCacheKey(bookId))
+    for (const i of indices) removeCacheText(batchEntryRef(bookId, i))
+    removeCacheText(batchIndexRef(bookId))
     return indices.length
   } catch (e) {
     console.error('清空批量缓存失败:', e)

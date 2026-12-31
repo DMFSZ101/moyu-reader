@@ -6,6 +6,7 @@ import type { LegadoBookItem } from '../../../../node/legado'
 import {
   getLegadoBookUrls,
   getLegadoConfig,
+  getLegadoConfigDetailed,
   legadoShelfCapacity,
   normalizeLegadoUrl,
   saveLegadoBookUrls,
@@ -27,6 +28,7 @@ const loading = ref(false)
 const syncing = ref(false)
 const error = ref('')
 const notice = ref('')
+const secretNotice = ref('')
 /** books 是用哪份配置取回来的：配置改了以后不能拿旧列表配新 cfg 去同步 */
 let shelfCfg: LegadoConfig | null = null
 
@@ -62,10 +64,15 @@ function validate(): string {
 }
 
 /** 保存当前输入到 settings/legado；返回落盘后的配置。 */
-function persist(): LegadoConfig {
-  const cfg = saveLegadoConfig(readForm())
-  url.value = cfg.url
-  return cfg
+function persist(): LegadoConfig | null {
+  try {
+    const cfg = saveLegadoConfig(readForm())
+    url.value = cfg.url
+    return cfg
+  } catch (e: any) {
+    error.value = String(e?.message || e || '保存配置失败')
+    return null
+  }
 }
 
 /** 保存配置 + 测试连接：GET getBookshelf → 显示可选书架。 */
@@ -79,6 +86,7 @@ async function loadBookshelf(): Promise<void> {
   error.value = ''
   notice.value = ''
   const cfg = persist()
+  if (!cfg) return
   loading.value = true
   try {
     const api = window.api
@@ -140,6 +148,7 @@ function syncSelected(): void {
     return
   }
   const cfg = persist()
+  if (!cfg) return
   if (!shelfCfg || !sameLegadoConfig(shelfCfg, cfg)) {
     // books 还是旧配置拉回来的：配置变了必须重新获取书架，不能拿旧列表配新 cfg 同步
     error.value = '配置已修改，请重新「保存并获取书架」后再同步'
@@ -176,12 +185,20 @@ function onKeydown(e: KeyboardEvent): void {
 }
 
 onMounted(() => {
-  const cfg = getLegadoConfig()
+  const detailed = getLegadoConfigDetailed()
+  const cfg = detailed.config
   type.value = cfg.type
   url.value = cfg.url
   accessToken.value = cfg.accessToken
   open.value = cfg.open
   showIcon.value = cfg.showIcon
+  if (detailed.decryptFailed) {
+    secretNotice.value = '已保存的访问令牌无法在当前设备解密（本机加密与设备绑定），请重新输入访问令牌；不输入新令牌时保存其它字段会保留原密文，不会清空。'
+  } else if (detailed.encrypted) {
+    secretNotice.value = '访问令牌已用本机加密保存，仅当前设备可解密；换机或恢复备份后需重新输入。'
+  } else if (!detailed.encryptionSupported) {
+    secretNotice.value = '当前 uTools 不支持本地加密，访问令牌暂以明文保存在同步配置中；建议升级 uTools。'
+  }
   window.addEventListener('keydown', onKeydown)
 })
 onUnmounted(() => window.removeEventListener('keydown', onKeydown))
@@ -237,6 +254,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
               placeholder="阅读网页版登录后的Cookie"
             />
           </div>
+          <p v-if="secretNotice" class="hint secret-note">{{ secretNotice }}</p>
 
           <div class="checks">
             <label class="check"><input v-model="open" type="checkbox" /><span>开启同步</span></label>

@@ -37,6 +37,20 @@ import {
   saveAiSettings,
   type AiSettings,
 } from '../../readerAi'
+import { hasAiToolsRegistration, loadAiModels, modelOptionLabel, type AiModelInfo } from '../../aiModels'
+import {
+  applyUpdateScheduleDraft,
+  DEFAULT_UPDATE_SCHEDULE,
+  getUpdateScheduleStatus,
+  normalizeUpdateSchedule,
+  readUpdateScheduleSettings,
+  scheduleLabel,
+  UPDATE_SCHEDULE_MINUTES,
+  type UpdateScheduleSettings,
+} from '../../updateSchedule'
+import { clearLocalCache, getLocalCacheStats } from '../../localCache'
+import { legadoEncryptionSupported } from '../../legadoSync'
+import { formatBytes } from '../../systemAssist'
 
 const emit = defineEmits<{ (e: 'close'): void }>()
 
@@ -48,7 +62,91 @@ const error = ref('')
 const aiDraft = ref<AiSettings>({ ...readAiSettings() })
 const savedAi = ref<AiSettings>({ ...aiDraft.value })
 const aiDirty = computed(() => JSON.stringify(aiDraft.value) !== JSON.stringify(savedAi.value))
-const dirty = computed(() => isReaderSettingsDirty(draft.value, saved.value) || aiDirty.value)
+const aiModels = ref<AiModelInfo[]>([])
+const aiModelsNote = ref('')
+const aiToolsOk = ref(hasAiToolsRegistration())
+const scheduleDraft = ref<UpdateScheduleSettings>({ ...readUpdateScheduleSettings() })
+const savedSchedule = ref<UpdateScheduleSettings>({ ...scheduleDraft.value })
+const scheduleStatus = ref(getUpdateScheduleStatus())
+const scheduleDirty = computed(() => JSON.stringify(scheduleDraft.value) !== JSON.stringify(savedSchedule.value))
+const dirty = computed(
+  () => isReaderSettingsDirty(draft.value, saved.value) || aiDirty.value || scheduleDirty.value,
+)
+const saving = ref(false)
+const cacheStats = ref(getLocalCacheStats())
+const cacheNote = ref('')
+const legadoEncryptedSupported = legadoEncryptionSupported()
+
+const scheduleStatusText = computed(() => {
+  if (!scheduleStatus.value.supported) return scheduleStatus.value.error || '当前 uTools 不支持定时任务'
+  if (!scheduleStatus.value.exists) return '未开启（仅在打开插件时自动检查）'
+  const info = scheduleStatus.value.info
+  const last = info?.lastExecuteAt ? ` · 上次执行 ${new Date(Number(info.lastExecuteAt)).toLocaleString()}` : ''
+  const fail = Number(info?.failureCount) > 0 ? ` · 失败 ${info.failureCount} 次` : ''
+  return `已创建 · ${scheduleLabel(scheduleDraft.value)}${last}${fail}`
+})
+
+function refreshCacheStats(): void {
+  cacheStats.value = getLocalCacheStats()
+}
+
+function clearCacheNow(): void {
+  cacheNote.value = ''
+  const res = clearLocalCache()
+  if (!res.supported) {
+    cacheNote.value = '当前 uTools 不支持本地缓存（继续使用同步库回退）'
+    return
+  }
+  if (res.error) cacheNote.value = '清理缓存失败：' + res.error
+  else cacheNote.value = res.removed > 0 ? `已清理本地缓存 ${res.removed} 个文件（${formatBytes(res.bytes)}）` : '本地缓存已清空'
+  refreshCacheStats()
+}
+
+async function loadModels(): Promise<void> {
+  aiModelsNote.value = ''
+  try {
+    const res = await loadAiModels()
+    if (res.supported) {
+      aiModels.value = res.models
+      if (!res.models.length) aiModelsNote.value = '当前 uTools 暂未返回可用模型，将继续使用默认模型'
+    } else {
+      aiModels.value = []
+      aiModelsNote.value = res.error || '当前 uTools 不支持模型列表，继续使用默认模型'
+    }
+  } catch {
+    aiModels.value = []
+    aiModelsNote.value = '加载模型列表失败，继续使用默认模型'
+  }
+}
+
+function syncScheduleFromUTools(): void {
+  const status = getUpdateScheduleStatus()
+  scheduleStatus.value = status
+  if (!status.supported) {
+    scheduleDraft.value = normalizeUpdateSchedule({ ...readUpdateScheduleSettings(), enabled: false })
+    savedSchedule.value = { ...scheduleDraft.value }
+    return
+  }
+  const stored = readUpdateScheduleSettings()
+  const next: UpdateScheduleSettings = { ...stored, enabled: status.exists }
+  const trigger = status.info?.trigger
+  const cron = trigger && typeof trigger === 'object' ? String(trigger.cron || '') : ''
+  const m = cron.match(/^(\d{1,2})\s+(\d{1,2})\s+\*\s+\*\s+\*$/)
+  if (m) {
+    const minute = Number(m[1])
+    const hour = Number(m[2])
+    if (Number.isInteger(hour) && hour >= 0 && hour <= 23) next.hour = hour
+    if (UPDATE_SCHEDULE_MINUTES.includes(minute as 0 | 30)) next.minute = minute
+  }
+  scheduleDraft.value = normalizeUpdateSchedule(next)
+  savedSchedule.value = { ...scheduleDraft.value }
+}
+
+onMounted(() => {
+  syncScheduleFromUTools()
+  refreshCacheStats()
+  void loadModels()
+})
 
 /** 语义色名（如「深色」「自定义」）—— 原始 rgba 值收进默认折叠的「高级」里。 */
 const bgColorName = computed(() => colorDisplayName(draft.value.bgColor, BG_COLOR_PRESETS))
@@ -191,10 +289,12 @@ function selectTab(key: SettingsTab): void {
 function resetSettings(): void {
   draft.value = { ...DEFAULT_READER_CONFIG }
   aiDraft.value = { ...DEFAULT_AI_SETTINGS }
+  scheduleDraft.value = { ...DEFAULT_UPDATE_SCHEDULE }
   error.value = ''
 }
 
-function saveSettings(): void {
+async function saveSettings(): Promise<void> {
+  if (saving.value) return
   // 先归一化再校验：chapterRegex 去空白（空白串存 ''），数值夹回合法区间 / 空值回默认。
   const beforeChapterRegex = getReaderConfig().chapterRegex
   const normalized = normalizeReaderSettings(draft.value)
@@ -204,19 +304,38 @@ function saveSettings(): void {
     error.value = `章节正则无效：${regexError}`
     return
   }
-  saveReaderConfig(normalized)
-  const aiNormalized = normalizeAiSettings(aiDraft.value)
-  saveAiSettings(aiNormalized)
-  savedAi.value = { ...aiNormalized }
-  // chapterRegex 真的变了 → 清掉所有 menu-cache，下次 getChapters 才会按新规则重新切章。
-  if (chapterRegexChanged(beforeChapterRegex, normalized.chapterRegex)) clearAllMenuCaches()
-  reopenIfOpen()
+  saving.value = true
+  error.value = ''
   try {
-    window.utools?.showNotification?.('阅读设置已保存')
-  } catch {
-    /* 非 uTools 环境忽略 */
+    // 先处理定时任务申请/移除（可能需要用户授权，可能失败）；失败不写任何设置、不关闭面板
+    if (scheduleDirty.value) {
+      const sres = await applyUpdateScheduleDraft(scheduleDraft.value)
+      if (!sres.ok) {
+        tab.value = 'other'
+        error.value = sres.error || '定时任务设置失败'
+        return
+      }
+      savedSchedule.value = { ...sres.settings }
+      scheduleDraft.value = { ...sres.settings }
+      scheduleStatus.value = getUpdateScheduleStatus()
+    }
+    saveReaderConfig(normalized)
+    const aiNormalized = normalizeAiSettings(aiDraft.value)
+    saveAiSettings(aiNormalized)
+    savedAi.value = { ...aiNormalized }
+    saved.value = { ...normalized }
+    // chapterRegex 真的变了 → 清掉所有 menu-cache，下次 getChapters 才会按新规则重新切章。
+    if (chapterRegexChanged(beforeChapterRegex, normalized.chapterRegex)) clearAllMenuCaches()
+    reopenIfOpen()
+    try {
+      window.utools?.showNotification?.('阅读设置已保存')
+    } catch {
+      /* 非 uTools 环境忽略 */
+    }
+    emit('close')
+  } finally {
+    saving.value = false
   }
-  emit('close')
 }
 
 function close(): void {
@@ -266,6 +385,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
       </div>
 
       <div class="body">
+        <p v-if="error && tab !== 'window'" class="err settings-err" role="alert">{{ error }}</p>
         <!-- 外观 -->
         <div v-if="tab === 'appearance'" class="panel" role="tabpanel" aria-label="外观">
           <div class="appearance">
@@ -572,6 +692,56 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
             </div>
           </div>
           <p class="hint">阅读器右上角的朗读按钮或当前页右键菜单「TTS 朗读」会朗读当前页全文；这里是朗读语速（0.8–2.0，默认 1.0）。朗读由系统内置语音合成（Web Speech API）完成，不调用第三方接口、不上传文本。</p>
+
+          <h3 class="section-title">后台更新检查</h3>
+          <div class="settings-box">
+            <label class="check">
+              <input id="rs-updateEnabled" v-model="scheduleDraft.enabled" type="checkbox" :disabled="!scheduleStatus.supported || saving" />
+              <span>每日自动检查关注书籍更新（保存时由 uTools 请求授权）</span>
+            </label>
+            <div class="field">
+              <label for="rs-updateHour">检查时间</label>
+              <div class="range">
+                <select
+                  id="rs-updateHour"
+                  v-model.number="scheduleDraft.hour"
+                  class="select"
+                  :disabled="!scheduleDraft.enabled || (scheduleStatus.exists && !scheduleDirty) || saving"
+                >
+                  <option v-for="h in 24" :key="h - 1" :value="h - 1">{{ String(h - 1).padStart(2, '0') }} 时</option>
+                </select>
+                <select
+                  id="rs-updateMinute"
+                  v-model.number="scheduleDraft.minute"
+                  class="select"
+                  :disabled="!scheduleDraft.enabled || (scheduleStatus.exists && !scheduleDirty) || saving"
+                >
+                  <option v-for="m in UPDATE_SCHEDULE_MINUTES" :key="m" :value="m">{{ String(m).padStart(2, '0') }} 分</option>
+                </select>
+              </div>
+            </div>
+            <p class="hint">需要你在保存时同意 uTools 的定时任务授权；拒绝则保持关闭，打开插件时的自动更新（约 5 秒后及每 15 分钟）仍照常工作。插件未运行时触发会由 uTools 启动插件执行；无更新不写同步库、不通知，有更新只发一条系统通知。</p>
+            <p class="hint">当前状态：{{ scheduleStatusText }}</p>
+          </div>
+
+          <h3 class="section-title">本地缓存</h3>
+          <div class="settings-box">
+            <p id="rs-cacheStats" class="hint">
+              <template v-if="cacheStats.supported">本机缓存目录：{{ cacheStats.files }} 个缓存文件 · {{ formatBytes(cacheStats.bytes) }}。仅保存在当前设备，不参与同步与备份，可随时清理并重新生成。</template>
+              <template v-else>当前 uTools 不支持本地缓存目录，缓存继续暂存在同步库（新版 uTools 会自动使用本机缓存）。</template>
+            </p>
+            <div class="cache-actions">
+              <button class="btn sm" type="button" @click="refreshCacheStats">刷新</button>
+              <button class="btn sm" type="button" :disabled="!cacheStats.supported" @click="clearCacheNow">清理本地缓存</button>
+              <span v-if="cacheNote" class="hint" role="status">{{ cacheNote }}</span>
+            </div>
+          </div>
+
+          <h3 class="section-title">隐私</h3>
+          <p class="hint">
+            Legado 访问令牌：{{ legadoEncryptedSupported ? '已使用 uTools 本地加密保存，仅当前设备可解密，换机或恢复备份后需重新输入；不会以明文写入同步配置。' : '当前 uTools 不支持本地加密，访问令牌暂以明文保存在同步配置中（请升级 uTools）。' }}
+          </p>
+          <p class="hint">摸鱼模式启用时，本插件创建的阅读器窗口会在支持的系统上启用内容保护（防截屏/录屏，Windows / macOS）；uTools 托管的主窗口不在该 API 的保护范围，不承诺主窗口不被录屏。</p>
         </div>
 
         <!-- AI 功能（第 5 个 tab） -->
@@ -592,6 +762,34 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
               </div>
             </div>
           </div>
+          <div class="check-groups">
+            <div class="check-group settings-box">
+              <div class="group-title">模型与思考模式</div>
+              <div class="field">
+                <label for="rs-aiModel">模型</label>
+                <select id="rs-aiModel" v-model="aiDraft.model" class="select" :disabled="!aiDraft.enabled || saving">
+                  <option value="">跟随 uTools 默认模型</option>
+                  <option v-if="aiDraft.model && !aiModels.some((m) => m.id === aiDraft.model)" :value="aiDraft.model">当前模型（不在列表）</option>
+                  <option v-for="m in aiModels" :key="m.id" :value="m.id">{{ modelOptionLabel(m) }}</option>
+                </select>
+              </div>
+              <p v-if="aiModelsNote" class="hint">{{ aiModelsNote }}</p>
+              <label class="check">
+                <input id="rs-aiThinking" v-model="aiDraft.thinking" type="checkbox" :disabled="!aiDraft.enabled || saving" />
+                <span>思考模式（更慢，适合复杂推理；默认关闭以加快响应）</span>
+              </label>
+            </div>
+            <div class="check-group settings-box">
+              <div class="group-title">AI 查询书架（只读工具）</div>
+              <label class="check">
+                <input id="rs-aiTools" v-model="aiDraft.allowTools" type="checkbox" :disabled="!aiDraft.enabled || !aiToolsOk || saving" />
+                <span>允许 AI 在回答时查询书架、进度与章节片段</span>
+              </label>
+              <p class="hint">
+                查询在本机由只读工具执行（不写数据、不联网），但查询结果会交给所调用的 AI 模型；默认关闭。{{ aiToolsOk ? '' : '当前环境不支持 registerTool，此开关不可用。' }}
+              </p>
+            </div>
+          </div>
           <p class="hint">关闭「启用 AI 功能」后，阅读器里的 AI 入口会提示：AI 功能未开启：阅读设置 → AI 功能。AI 结果会按章节缓存，同一章再次查看不重复消耗额度。</p>
         </div>
       </div>
@@ -602,8 +800,8 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
           <Icon name="i-sync" :size="14" aria-hidden="true" />恢复默认
         </button>
         <button class="btn" type="button" @click="close">取消</button>
-        <button class="btn primary" type="button" @click="saveSettings">
-          <Icon name="i-check" :size="15" aria-hidden="true" />保存设置
+        <button class="btn primary" type="button" :disabled="saving" @click="saveSettings">
+          <Icon name="i-check" :size="15" aria-hidden="true" />{{ saving ? '保存中…' : '保存设置' }}
         </button>
       </footer>
     </section>
@@ -1046,6 +1244,25 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 /* 底部状态单独一行，三个按钮均分一行，窄面板也不挤爆 */
 .dirty { flex: 1 1 100%; min-width: 0; }
 .foot .btn { flex: 1 1 0; justify-content: center; }
+
+/* 1.5.0 智能/后台/缓存/隐私区块 */
+.settings-err { margin: 0 0 10px; }
+.settings-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  background: var(--bg-inset);
+  min-width: 0;
+}
+.settings-box .field { margin-bottom: 0; }
+.settings-box .hint { margin: 0; }
+.settings-box .check { align-items: flex-start; line-height: 1.5; }
+.settings-box .range { flex-wrap: wrap; }
+.cache-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 
 /* 无 backdrop-filter 时的兜底：玻璃不可用就退到近似实色，保证可读 */
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {

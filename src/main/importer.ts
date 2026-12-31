@@ -1,6 +1,8 @@
 // 本地书籍导入：preload 解析（pickLocalBooks / 已授权路径的 parseLocalBook）→ 写 uTools 附件 → 组装 Book → saveBook。
 import type { Book, ChapterItem, LocalParseResult } from '../shared/types'
+import { menuRef } from '../shared/cache-keys'
 import { getIgnorePatterns, isIgnoredFileName } from './junkFilter'
+import { removeCacheText, writeCacheText } from './localCache'
 import { listBooks, saveBook } from './storage'
 
 /** 文件名（去掉目录与扩展名），与原版阅读器的书名一致 */
@@ -145,7 +147,7 @@ async function importOne(
       }
     }
     try {
-      window.utools.dbStorage.removeItem(`reader/${id}/menu-cache`)
+      removeCacheText(menuRef(id))
     } catch (e) {
       console.error('回滚 menu-cache 失败:', e)
       recordImportError(`${fileName(filePath)}: 回滚 menu-cache 失败: ${errorMessage(e)}`)
@@ -190,7 +192,7 @@ async function importOne(
       index: c.index,
     }))
     try {
-      window.utools.dbStorage.setItem(`reader/${id}/menu-cache`, JSON.stringify(chapters))
+      if (!writeCacheText(menuRef(id), JSON.stringify(chapters))) throw new Error('写入缓存失败')
     } catch (e) {
       console.error('写入 menu-cache 失败:', e)
       recordImportError(`${fileName(filePath)}: 写入 menu-cache 失败: ${errorMessage(e)}`)

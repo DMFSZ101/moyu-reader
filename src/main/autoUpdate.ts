@@ -4,6 +4,7 @@
 // 更新 chapterCount / onlineSync，并把新目录写回 reader/<id>/menu-cache。
 import type { Book, ChapterItem } from '../shared/types'
 import { getBook, listBooks, saveBook } from './storage'
+import { isBookUpdateFollowed } from './bookUpdates'
 import { writeOnlineMenuCache } from './readerOnline'
 
 /** 自动检查的固定节拍（原版：插件就绪 5 秒后跑一次，之后每 15 分钟一次）。 */
@@ -139,7 +140,11 @@ function outcomeOf(book: Book, checked: boolean, updated: boolean): OnlineUpdate
  * 换源/删书会让这本书消失。所以 await 之后必须重新 getBook(book.id)，只在最新对象上改
  * chapterCount / onlineSync（不能拿旧快照整本 saveBook 回去，否则会覆盖进度、复活已删的书）。
  */
-export async function checkOnlineBook(book: Book, now: number = Date.now()): Promise<OnlineUpdateOutcome> {
+export async function checkOnlineBook(
+  book: Book,
+  now: number = Date.now(),
+  opts: { persistCheck?: boolean } = {},
+): Promise<OnlineUpdateOutcome> {
   let menus: ChapterItem[] | null = null
   try {
     const api = window.api
@@ -162,8 +167,13 @@ export async function checkOnlineBook(book: Book, now: number = Date.now()): Pro
   if (!fresh) return outcomeOf(book, true, false)
 
   const result = applyOnlineMenuResult(fresh, menus, now)
-  if (result.updated) writeOnlineMenuCache(book.id, menus)
-  saveBook(result.book)
+  if (result.updated) {
+    writeOnlineMenuCache(book.id, menus)
+    saveBook(result.book)
+  } else if (opts.persistCheck !== false) {
+    // 默认保持旧 autoUpdate 语义；后台定时任务传 persistCheck:false → 无变化不写同步库
+    saveBook(result.book)
+  }
   return outcomeFromUpdate(result)
 }
 
@@ -177,6 +187,7 @@ function outcomeFromUpdate(result: OnlineMenuUpdate): OnlineUpdateOutcome {
 }
 
 let checking = false
+let currentRun: Promise<OnlineUpdateOutcome[]> | null = null
 let autoPaused = false
 
 /** 插件转后台时置 true（原版 _onlineCheckPaused：检查周期翻倍）。 */
@@ -225,51 +236,85 @@ export async function checkOnlineBookUpdate(
   books?: Book[],
   now: number = Date.now(),
   paused: boolean = autoPaused,
+  opts: { force?: boolean; limit?: number; persistCheck?: boolean } = {},
 ): Promise<OnlineUpdateOutcome[]> {
-  if (checking) return []
-  checking = true
-  try {
-    let all: Book[] = books || []
-    if (!books) {
+  // 普通调用沿用旧语义：正在检查则直接返回空。
+  // 定时任务的 force 调用若与自动更新重叠，先等当前一轮结束再补扫一轮，避免丢通知（审查 M1）。
+  if (checking) {
+    if (!opts.force) return []
+    const prev = currentRun
+    if (prev) {
       try {
-        all = listBooks()
-      } catch (e) {
-        console.error('listBooks error:', e)
-        all = []
+        await prev
+      } catch {
+        /* ignore */
       }
     }
-    const targets = pickBooksToCheck(all, now, paused)
-    const total = createLimiter(AUTO_UPDATE_CONCURRENCY)
-    const perSource = new Map<string, Limiter>()
-    const outcomes = await Promise.all(
-      targets.map(async b => {
-        const key = sourceKeyOf(b)
-        let sourceLimit = perSource.get(key)
-        if (!sourceLimit) {
-          sourceLimit = createLimiter(AUTO_UPDATE_PER_SOURCE_CONCURRENCY)
-          perSource.set(key, sourceLimit)
-        }
-        await sourceLimit.acquire()
-        await total.acquire()
-        try {
-          try {
-            return await checkOnlineBook(b, now)
-          } catch (e) {
-            console.error('checkOnlineBook error:', e)
-            return outcomeOf(b, false, false)
-          }
-        } finally {
-          total.release()
-          sourceLimit.release()
-        }
-      }),
-    )
-    // 有书真的更新了 → 通知订阅者（App reload 书架）：徽标 / 启动行内提示才会出现
-    if (outcomes.some(o => o.updated)) notifyBooksUpdated()
-    return outcomes
-  } finally {
-    checking = false
+    if (checking) return []
   }
+  checking = true
+  let run: Promise<OnlineUpdateOutcome[]> | null = null
+  run = (async (): Promise<OnlineUpdateOutcome[]> => {
+    try {
+      let all: Book[] = books || []
+      if (!books) {
+        try {
+          all = listBooks()
+        } catch (e) {
+          console.error('listBooks error:', e)
+          all = []
+        }
+      }
+      let targets: Book[]
+      if (opts.force) {
+        // 定时任务：强制检查所有关注中的在线书（忽略 lastCheckAt 间隔），按最近阅读/更新时间优先
+        const limit = Math.max(1, Math.floor(Number(opts.limit) || 60))
+        targets = (all || [])
+          .filter((b) => b && b.type === '在线' && isBookUpdateFollowed(b))
+          .sort(
+            (a, b) =>
+              (Number(b.lastReadAt) || 0) - (Number(a.lastReadAt) || 0) ||
+              (Number(b.updateTime) || 0) - (Number(a.updateTime) || 0),
+          )
+          .slice(0, limit)
+      } else {
+        targets = pickBooksToCheck(all, now, paused)
+      }
+      const total = createLimiter(AUTO_UPDATE_CONCURRENCY)
+      const perSource = new Map<string, Limiter>()
+      const outcomes = await Promise.all(
+        targets.map(async b => {
+          const key = sourceKeyOf(b)
+          let sourceLimit = perSource.get(key)
+          if (!sourceLimit) {
+            sourceLimit = createLimiter(AUTO_UPDATE_PER_SOURCE_CONCURRENCY)
+            perSource.set(key, sourceLimit)
+          }
+          await sourceLimit.acquire()
+          await total.acquire()
+          try {
+            try {
+              return await checkOnlineBook(b, now, { persistCheck: opts.persistCheck })
+            } catch (e) {
+              console.error('checkOnlineBook error:', e)
+              return outcomeOf(b, false, false)
+            }
+          } finally {
+            total.release()
+            sourceLimit.release()
+          }
+        }),
+      )
+      // 有书真的更新了 → 通知订阅者（App reload 书架）：徽标 / 启动行内提示才会出现
+      if (outcomes.some(o => o.updated)) notifyBooksUpdated()
+      return outcomes
+    } finally {
+      checking = false
+      if (currentRun === run) currentRun = null
+    }
+  })()
+  currentRun = run
+  return run
 }
 
 let timer: ReturnType<typeof setInterval> | null = null
@@ -311,6 +356,7 @@ export function isAutoUpdateRunning(): boolean {
 export function resetAutoUpdateForTests(): void {
   stopAutoUpdate()
   checking = false
+  currentRun = null
   autoPaused = false
   booksUpdatedListeners.clear()
 }

@@ -13,6 +13,8 @@ import {
 } from './readerOnline'
 import { fetchLegadoChapter, openLegadoBook } from './readerLegado'
 import { getLegadoConfig } from './legadoSync'
+import { getMaskSettings } from './mask'
+import { moyuAiTools } from '../shared/ai-tools-schema'
 import { recordReading } from './stats'
 import { markOnlineBookSeen } from './bookUpdates'
 import { readBatchCacheEntry } from './batchCache'
@@ -20,6 +22,7 @@ import {
   AI_MAX_OUTPUT_CHARS,
   aiCacheKey,
   appendAiStreamText,
+  buildAiCallOptions,
   buildChapterSummaryMessages,
   buildExplainMessages,
   buildRecapMessages,
@@ -767,7 +770,10 @@ function handleAiRequest(m: Record<string, unknown>): void {
   let full = ''
   let promise: any
   try {
-    promise = ai({ messages, reasoning_effort: 'none' }, (chunk: unknown) => {
+    const aiOptions = buildAiCallOptions(settings, messages, {
+      tools: settings.allowTools && typeof window.utools?.registerTool === 'function' ? moyuAiTools() : undefined,
+    })
+    promise = ai(aiOptions, (chunk: unknown) => {
       if (seq !== aiJobSeq) return
       full = appendAiStreamText(full, chunk)
       if (full) send({ kind: 'aiStream', id, text: limitAiText(full, AI_MAX_OUTPUT_CHARS) })
@@ -1082,11 +1088,15 @@ export async function openBook(bookOrId: Book | string): Promise<void> {
       const win = argWin?.webContents ? argWin : created
       if (!win) return
       readerWin = win
+      applyReaderContentProtection()
       if (book.type === '在线') void onOnlineReaderWindowCreated(win, book, cfg)
       else if (book.type === '阅读') void onLegadoReaderWindowCreated(win, book, cfg)
       else void onReaderWindowCreated(win, book, cfg)
     })
-    if (created && !readerWin) readerWin = created
+    if (created && !readerWin) {
+      readerWin = created
+      applyReaderContentProtection()
+    }
   } catch (e) {
     console.error('createBrowserWindow error', e)
     notify('无法创建阅读器窗口')
@@ -1125,6 +1135,26 @@ export function closeReader(): void {
 
 export function isReaderOpen(): boolean {
   return winAlive() && !!session
+}
+
+/**
+ * 把「摸鱼模式」状态同步到阅读器自定义窗口的内容保护（Windows/macOS 的 BrowserWindow 方法）。
+ * uTools 托管主窗口没有文档化的内容保护 API，因此只作用于本插件创建的阅读器窗口；API 缺失静默跳过。
+ */
+export function applyReaderContentProtection(): void {
+  const win = readerWin as any
+  if (!win) return
+  let enable = false
+  try {
+    enable = getMaskSettings().enabled === true
+  } catch {
+    enable = false
+  }
+  try {
+    if (typeof win.setContentProtection === 'function') win.setContentProtection(enable)
+  } catch (e) {
+    console.error('setContentProtection error', e)
+  }
 }
 
 export function getReadingBookId(): string | null {

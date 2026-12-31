@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { Book } from '../shared/types'
 import { listBooks } from './storage'
-import { onReaderProgressChanged, onReaderToast, openBook, reopenAt, closeReader } from './readerController'
+import { onReaderProgressChanged, onReaderToast, openBook, reopenAt, closeReader, applyReaderContentProtection } from './readerController'
 import Header from './components/Header.vue'
 import Icon from './components/Icon.vue'
 import ImportButton from './components/ImportButton.vue'
@@ -20,12 +20,28 @@ import StatsDialog from './components/dialogs/StatsDialog.vue'
 import BackupDialog from './components/dialogs/BackupDialog.vue'
 import GlobalSearchDialog from './components/dialogs/GlobalSearchDialog.vue'
 import MaskDialog from './components/dialogs/MaskDialog.vue'
+import ShareCardDialog from './components/dialogs/ShareCardDialog.vue'
 import { searchHitPatch, type SearchAllHit } from './searchAll'
 import { applyMaskFromSettings, getMaskSettings, type MaskSettings } from './mask'
 import { runJunkCleanupOnce } from './junkCleanup'
 import { onBooksUpdated } from './autoUpdate'
 import { countUpdatedBooks } from './bookUpdates'
 import { getSources } from './sourceStore'
+import { migrateLegacyCaches } from './cacheMigration'
+import { migrateLegadoSecret } from './legadoSync'
+import { consumePendingUpdateFocus, installUpdateScheduleRuntime } from './updateSchedule'
+import { consumeQuickAction } from './quickActions'
+import {
+  detectSystemTheme,
+  listenSystemTheme,
+  nextThemeMode,
+  readThemeMode,
+  resolveTheme,
+  saveThemeMode,
+  themeButtonLabel,
+  type EffectiveTheme,
+  type ThemeMode,
+} from './theme'
 
 function readBooks(): Book[] {
   try {
@@ -39,18 +55,8 @@ function readBooks(): Book[] {
 type MainView = 'shelf' | 'stats' | 'sources'
 const THEME_KEY = 'ui/theme'
 
-/** 读 ui/theme（读写都 try/catch；非 uTools 环境 / 读失败回退 light） */
-function readTheme(): 'light' | 'dark' {
-  try {
-    const raw = (window as any).utools?.dbStorage?.getItem(THEME_KEY)
-    return raw === 'dark' ? 'dark' : 'light'
-  } catch {
-    return 'light'
-  }
-}
-
 /** 应用到 <html data-theme>：tokens.css 的 dark 块靠它命中 */
-function applyThemeToDocument(next: 'light' | 'dark'): void {
+function applyThemeToDocument(next: EffectiveTheme): void {
   try {
     document.documentElement.dataset.theme = next
   } catch {
@@ -58,20 +64,16 @@ function applyThemeToDocument(next: 'light' | 'dark'): void {
   }
 }
 
-function saveTheme(next: 'light' | 'dark'): void {
-  try {
-    ;(window as any).utools?.dbStorage?.setItem(THEME_KEY, next)
-  } catch {
-    /* 非 uTools 环境不持久化 */
-  }
-}
-
 const books = ref<Book[]>(readBooks())
 /** 主视图：书架 / 统计 / 书源（三视图 v-show 并存，切视图不卸载 Bookshelf，保留排序/分类/多选/滚动） */
 const view = ref<MainView>('shelf')
-/** 深浅外观：读写 ui/theme，默认 light */
-const theme = ref<'light' | 'dark'>(readTheme())
-applyThemeToDocument(theme.value)
+/** 深浅外观三态：ui/theme = system | light | dark，缺省 system；手动值优先 */
+const theme = ref<ThemeMode>(readThemeMode())
+const systemTheme = ref<EffectiveTheme>(detectSystemTheme())
+const effectiveTheme = computed<EffectiveTheme>(() => resolveTheme(theme.value, systemTheme.value))
+const themeLabel = computed(() => themeButtonLabel(theme.value, effectiveTheme.value))
+applyThemeToDocument(effectiveTheme.value)
+watch(effectiveTheme, (next) => applyThemeToDocument(next))
 /** 顶部搜索框：实时过滤书架（Bookshelf 的 visibleBooks） */
 const shelfQuery = ref('')
 /** topbar 搜索输入框（Ctrl/Cmd+K 聚焦） */
@@ -91,6 +93,9 @@ const maskOpen = ref(false)
 const globalSearchOpen = ref(false)
 const globalSearchQuery = ref('')
 const maskSettings = ref<MaskSettings>(getMaskSettings())
+const shareCardBook = ref<Book | null>(null)
+/** 书架组件实例（搜索框推送选「有更新」时调用 showUpdates()） */
+const bookshelfRef = ref<any>(null)
 const chapterDialog = ref<{ book: Book; tab: 'chapters' | 'search' } | null>(null)
 const sourceSwitchBook = ref<Book | null>(null)
 /** preload 自检横幅：window.api 没生效时显示（uTools 没有控制台/插件日志） */
@@ -118,12 +123,12 @@ watch(view, (next) => {
   if (next === 'sources') refreshSourceCount()
 })
 
-/** 深浅外观切换：即时改 documentElement.dataset.theme 并写回 ui/theme */
+/** 深浅外观切换：三态循环 system → light → dark → system，并写回 ui/theme */
 function toggleTheme(): void {
-  const next = theme.value === 'dark' ? 'light' : 'dark'
+  const next = nextThemeMode(theme.value)
   theme.value = next
-  applyThemeToDocument(next)
-  saveTheme(next)
+  saveThemeMode(next)
+  applyThemeToDocument(resolveTheme(next, systemTheme.value))
 }
 
 function clearShelfQuery(): void {
@@ -183,8 +188,10 @@ function onBackupImported() {
   reload()
   maskSettings.value = applyMaskFromSettings()
   // 备份也覆盖 ui/theme（BACKUP_PREFIXES 含 ui/）：恢复后重读并重放主题，不用重启
-  theme.value = readTheme()
-  applyThemeToDocument(theme.value)
+  theme.value = readThemeMode()
+  systemTheme.value = detectSystemTheme()
+  applyThemeToDocument(effectiveTheme.value)
+  applyReaderContentProtection()
 }
 
 function handleOpen(book: Book) {
@@ -243,14 +250,70 @@ function onGlobalSearchHit(payload: { book: Book; hit: SearchAllHit }) {
   reload()
 }
 
+function onMaskSaved(next: MaskSettings): void {
+  maskSettings.value = next
+  applyReaderContentProtection()
+}
+
+function onSystemThemeChange(next: EffectiveTheme): void {
+  systemTheme.value = next
+  if (theme.value === 'system') applyThemeToDocument(next)
+}
+
+/** 进入插件时的增强处理：补偿 isDarkColors（无事件）、消费搜索框推送选择、消费定时更新焦点。 */
+function handleEnterEnhancements(): void {
+  systemTheme.value = detectSystemTheme()
+  if (theme.value === 'system') applyThemeToDocument(systemTheme.value)
+  const action = consumeQuickAction()
+  if (action) {
+    if (action.kind === 'updates') {
+      view.value = 'shelf'
+      nextTick(() => bookshelfRef.value?.showUpdates?.())
+      return
+    }
+    if (action.kind === 'continue') {
+      reload()
+      const book = books.value.find((b) => b.name === action.bookName)
+      if (book) handleOpen(book)
+      else {
+        toast.value = `未找到《${action.bookName}》（可能已从书架移除）`
+        if (toastTimer) clearTimeout(toastTimer)
+        toastTimer = setTimeout(() => {
+          toast.value = ''
+          toastTimer = null
+        }, 3000)
+      }
+      return
+    }
+    return
+  }
+  if (consumePendingUpdateFocus()) {
+    view.value = 'shelf'
+    nextTick(() => bookshelfRef.value?.showUpdates?.())
+  }
+}
+
 // 阅读进度写回存储后刷新书架，否则进度 % 要等一次 reload 才更新
 let offProgress: (() => void) | null = null
 // 自动更新（autoUpdate）改了 storage 后刷新书架：徽标 / 有更新筛选 / 启动提示才会出来
 let offBooksUpdated: (() => void) | null = null
 let offToast: (() => void) | null = null
 let toastTimer: ReturnType<typeof setTimeout> | null = null
+let stopThemeListen: (() => void) | null = null
+let stopScheduleRuntime: (() => void) | null = null
 const toast = ref('')
 onMounted(() => {
+  // 启动一次性迁移：可重建缓存 → 本地目录；Legado 旧明文令牌 → 本机加密（失败保留旧值）
+  try {
+    migrateLegacyCaches()
+  } catch (e) {
+    console.error('cache migration failed', e)
+  }
+  try {
+    migrateLegadoSecret()
+  } catch (e) {
+    console.error('legado secret migration failed', e)
+  }
   // P0-1：启动时做一次垃圾书迁移清理（`_tmp_*` 等已入库记录），清完刷新书架。
   try {
     if (runJunkCleanupOnce().length) reload()
@@ -275,11 +338,20 @@ onMounted(() => {
   })
   refreshSourceCount()
   window.addEventListener('keydown', onGlobalKeydown)
+  window.addEventListener('moyu:plugin-enter', handleEnterEnhancements)
+  stopThemeListen = listenSystemTheme(onSystemThemeChange)
+  stopScheduleRuntime = installUpdateScheduleRuntime(window)
+  handleEnterEnhancements()
 })
 onUnmounted(() => {
   window.removeEventListener('error', onWindowError)
   window.removeEventListener('unhandledrejection', onUnhandledRejection)
   window.removeEventListener('keydown', onGlobalKeydown)
+  window.removeEventListener('moyu:plugin-enter', handleEnterEnhancements)
+  stopThemeListen?.()
+  stopThemeListen = null
+  stopScheduleRuntime?.()
+  stopScheduleRuntime = null
   offProgress?.()
   offProgress = null
   offBooksUpdated?.()
@@ -350,12 +422,12 @@ defineExpose({ reload })
         <button
           type="button"
           class="rail-theme"
-          :aria-label="theme === 'dark' ? '深浅外观：当前深色，切换到浅色' : '深浅外观：当前浅色，切换到深色'"
-          :aria-pressed="theme === 'dark'"
+          :aria-label="themeLabel"
+          :aria-pressed="effectiveTheme === 'dark'"
           @click="toggleTheme"
         >
           <!-- 内联 SVG 画太阳/月亮：不动 icon-sprite（保持 49 个 symbol） -->
-          <svg v-if="theme === 'dark'" viewBox="0 0 24 24" aria-hidden="true">
+          <svg v-if="effectiveTheme === 'dark'" viewBox="0 0 24 24" aria-hidden="true">
             <circle cx="12" cy="12" r="4.2" />
             <path d="M12 2.8v2.4M12 18.8v2.4M4.3 4.3l1.7 1.7M18 18l1.7 1.7M2.8 12h2.4M18.8 12h2.4M4.3 19.7L6 18M18 6l1.7-1.7" />
           </svg>
@@ -409,6 +481,7 @@ defineExpose({ reload })
         <div class="view-shelf" v-show="view === 'shelf'">
           <Bookshelf
             v-if="books.length"
+            ref="bookshelfRef"
             v-model:query="shelfQuery"
             :books="books"
             @imported="reload"
@@ -427,6 +500,7 @@ defineExpose({ reload })
             @search="openSearch"
             @switch-source="openSourceSwitch"
             @new-chapter-brief="openNewChapterBrief"
+            @share-card="shareCardBook = $event"
             @changed="reload"
           />
           <EmptyState v-else @imported="reload" @search="onlineSearchOpen = true" />
@@ -465,7 +539,8 @@ defineExpose({ reload })
   />
   <LegadoDialog v-if="legadoOpen" @close="legadoOpen = false" @synced="reload" />
   <BackupDialog v-if="backupOpen" @close="backupOpen = false" @imported="onBackupImported" />
-  <MaskDialog v-if="maskOpen" @close="maskOpen = false" @saved="maskSettings = $event" />
+  <MaskDialog v-if="maskOpen" @close="maskOpen = false" @saved="onMaskSaved" />
+  <ShareCardDialog v-if="shareCardBook" :key="shareCardBook.id" :book="shareCardBook" @close="shareCardBook = null" />
   <GlobalSearchDialog
     v-if="globalSearchOpen"
     :books="books"

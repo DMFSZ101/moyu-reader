@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import Icon from '../Icon.vue'
+import ExportResultActions from '../ExportResultActions.vue'
 import type { Book, ChapterItem } from '../../../shared/types'
 import { reopenAt } from '../../readerController'
 import {
@@ -54,6 +55,8 @@ let batchAbort: AbortController | null = null
 
 const exporting = ref(false)
 const exportMessage = ref('')
+const exportOk = ref(false)
+const exportVersion = ref(0)
 const exportProgress = ref<ExportTxtProgress | null>(null)
 let exportAbort: AbortController | null = null
 
@@ -164,6 +167,7 @@ async function runExport(): Promise<void> {
   if (exporting.value) return
   exporting.value = true
   exportMessage.value = ''
+  exportOk.value = false
   exportProgress.value = null
   exportAbort = new AbortController()
   try {
@@ -176,6 +180,8 @@ async function runExport(): Promise<void> {
     })
     if (res.ok) {
       exportMessage.value = `已导出：${res.path}${res.failed ? `（${res.failed} 章失败）` : ''}`
+      exportOk.value = true
+      exportVersion.value++
     } else if (res.canceled) {
       exportMessage.value = '已取消导出'
     } else {
@@ -319,6 +325,12 @@ onUnmounted(() => {
               </button>
               <button v-if="exporting" class="btn sm" type="button" @click="cancelExport">取消导出</button>
             </div>
+            <ExportResultActions
+              v-if="exportOk"
+              class="chap-export-actions"
+              :version="exportVersion"
+              @trashed="exportOk = false; exportMessage = '已把刚导出的 TXT 移入回收站'"
+            />
             <div v-if="exporting && exportProgress" class="batch-progress export-progress">
               <div class="batch-bar" role="progressbar" :aria-valuenow="exportPercent" aria-valuemin="0" aria-valuemax="100">
                 <i :style="{ width: exportPercent + '%' }"></i>

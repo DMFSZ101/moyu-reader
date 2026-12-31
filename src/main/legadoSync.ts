@@ -37,23 +37,215 @@ export function normalizeLegadoConfig(raw: unknown): LegadoConfig {
   }
 }
 
+function utoolsAny(): any {
+  try {
+    return (globalThis as any).window?.utools ?? (globalThis as any).utools ?? null
+  } catch {
+    return null
+  }
+}
+
+/** 读取 settings/legado 的原始对象（保留 accessTokenEnc 等存储专用字段）。 */
+function readStoredLegadoRaw(): Record<string, any> {
+  try {
+    let v: any = utoolsAny()?.dbStorage?.getItem?.(LEGADO_CONFIG_KEY)
+    if (typeof v === 'string') {
+      try {
+        v = JSON.parse(v)
+      } catch {
+        v = null
+      }
+    }
+    return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, any>) : {}
+  } catch {
+    return {}
+  }
+}
+
+export function legadoEncryptionSupported(): boolean {
+  const u = utoolsAny()
+  return !!(u && typeof u.localEncrypt === 'function' && typeof u.localDecrypt === 'function')
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  const B = (globalThis as any).Buffer
+  if (B && typeof B.from === 'function') return B.from(bytes).toString('base64')
+  let s = ''
+  const chunk = 0x8000
+  for (let i = 0; i < bytes.length; i += chunk) s += String.fromCharCode(...bytes.subarray(i, i + chunk))
+  return btoa(s)
+}
+
+function base64ToBytes(b64: string): Uint8Array {
+  const B = (globalThis as any).Buffer
+  if (B && typeof B.from === 'function') return new Uint8Array(B.from(b64, 'base64'))
+  const bin = atob(b64)
+  const out = new Uint8Array(bin.length)
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i)
+  return out
+}
+
+function encryptLegadoToken(token: string): string | null {
+  const u = utoolsAny()
+  if (!u || typeof u.localEncrypt !== 'function') return null
+  try {
+    const enc = u.localEncrypt(token)
+    if (enc === null || enc === undefined) return null
+    const bytes = enc instanceof Uint8Array ? enc : new Uint8Array(enc)
+    if (!bytes.length) return null
+    return bytesToBase64(bytes)
+  } catch {
+    return null
+  }
+}
+
+function decryptLegadoToken(b64: string): { ok: boolean; token: string } {
+  const u = utoolsAny()
+  if (!u || typeof u.localDecrypt !== 'function') return { ok: false, token: '' }
+  try {
+    const dec = u.localDecrypt(base64ToBytes(b64))
+    const bytes = dec instanceof Uint8Array ? dec : new Uint8Array(dec)
+    const token = new TextDecoder('utf-8').decode(bytes)
+    return { ok: true, token }
+  } catch {
+    return { ok: false, token: '' }
+  }
+}
+
+export interface LegadoConfigState {
+  config: LegadoConfig
+  encrypted: boolean
+  decryptFailed: boolean
+  encryptionSupported: boolean
+}
+
+/** 读取配置并说明令牌状态（加密/解密失败/不支持），供 UI 提示与迁移判断。 */
+export function getLegadoConfigDetailed(): LegadoConfigState {
+  const raw = readStoredLegadoRaw()
+  const base = normalizeLegadoConfig(raw)
+  const supported = legadoEncryptionSupported()
+  const enc = typeof raw.accessTokenEnc === 'string' ? raw.accessTokenEnc.trim() : ''
+  if (enc) {
+    const dec = decryptLegadoToken(enc)
+    if (dec.ok) {
+      return { config: { ...base, accessToken: dec.token }, encrypted: true, decryptFailed: false, encryptionSupported: supported }
+    }
+    return { config: { ...base, accessToken: '' }, encrypted: true, decryptFailed: true, encryptionSupported: supported }
+  }
+  return { config: base, encrypted: false, decryptFailed: false, encryptionSupported: supported }
+}
+
 export function getLegadoConfig(): LegadoConfig {
   try {
-    return normalizeLegadoConfig(window.utools?.dbStorage?.getItem(LEGADO_CONFIG_KEY))
+    return getLegadoConfigDetailed().config
   } catch {
     return { ...DEFAULT_LEGADO_CONFIG }
   }
 }
 
-/** 保存 Legado 配置：合并现有 → 规整（url 补 /）→ 写 `settings/legado`。返回落盘后的配置。 */
-export function saveLegadoConfig(patch: Partial<LegadoConfig>): LegadoConfig {
-  const next = normalizeLegadoConfig({ ...getLegadoConfig(), ...patch })
+export interface SaveLegadoOptions {
+  /** 明确清除已保存令牌（保留其它配置） */
+  clearToken?: boolean
+}
+
+/**
+ * 保存 Legado 配置：合并现有 → 规整 → 写 `settings/legado`。
+ * 有 localEncrypt/localDecrypt 时只写 accessTokenEnc（不写明文）；旧版无加密 API 才回退明文。
+ * 换机解密失败且用户没输入新令牌时保留原密文（不因改 URL 而擦除）；加密失败抛错不写半截。
+ */
+export function saveLegadoConfig(patch: Partial<LegadoConfig>, options: SaveLegadoOptions = {}): LegadoConfig {
+  const raw = readStoredLegadoRaw()
+  const before = getLegadoConfigDetailed()
+  const merged = normalizeLegadoConfig({ ...before.config, ...patch })
+  const supported = before.encryptionSupported
+  const hadEnc = typeof raw.accessTokenEnc === 'string' && !!raw.accessTokenEnc.trim()
+  const incomingToken = typeof patch.accessToken === 'string' ? patch.accessToken.trim() : merged.accessToken.trim()
+
+  const nextStored: Record<string, any> = {
+    open: merged.open,
+    showIcon: merged.showIcon,
+    type: merged.type,
+    url: merged.url,
+  }
+  let savedToken = ''
+
+  if (options.clearToken) {
+    savedToken = ''
+  } else if (!incomingToken) {
+    if (hadEnc && before.decryptFailed) {
+      // 保留无法在本机解密的密文，等用户重新输入后再替换
+      nextStored.accessTokenEnc = String(raw.accessTokenEnc)
+      savedToken = ''
+    } else {
+      savedToken = ''
+    }
+  } else if (supported) {
+    const enc = encryptLegadoToken(incomingToken)
+    if (!enc) throw new Error('本地加密失败，访问令牌未保存')
+    const verify = decryptLegadoToken(enc)
+    if (!verify.ok || verify.token !== incomingToken) throw new Error('本地加密校验失败，访问令牌未保存')
+    nextStored.accessTokenEnc = enc
+    savedToken = incomingToken
+  } else {
+    // 旧版 uTools 无本地加密：保持旧行为（明文），UI 会提示
+    nextStored.accessToken = incomingToken
+    savedToken = incomingToken
+  }
+
   try {
-    window.utools.dbStorage.setItem(LEGADO_CONFIG_KEY, next)
+    utoolsAny()?.dbStorage?.setItem?.(LEGADO_CONFIG_KEY, nextStored)
   } catch (e) {
     console.error('保存 Legado 配置失败:', e)
   }
-  return next
+  const out = normalizeLegadoConfig({ ...merged, accessToken: savedToken })
+  out.accessToken = savedToken
+  return out
+}
+
+/** 显式清除保存的访问令牌（加密/明文都删，保留 URL/开关等）。 */
+export function clearLegadoAccessToken(): LegadoConfig {
+  const raw = readStoredLegadoRaw()
+  const base = normalizeLegadoConfig(raw)
+  const next: Record<string, any> = {
+    open: base.open,
+    showIcon: base.showIcon,
+    type: base.type,
+    url: base.url,
+  }
+  try {
+    utoolsAny()?.dbStorage?.setItem?.(LEGADO_CONFIG_KEY, next)
+  } catch (e) {
+    console.error('清除 Legado 令牌失败:', e)
+  }
+  return { ...base, accessToken: '' }
+}
+
+export interface LegadoSecretMigrationResult {
+  status: 'migrated' | 'none' | 'unsupported' | 'failed'
+}
+
+/**
+ * 老明文令牌迁移：先加密 → 解密校验与原值一致 → 才写回不含明文的存储。
+ * 任一失败保持原明文不动；无加密 API 返回 unsupported；已有密文返回 none。
+ */
+export function migrateLegadoSecret(): LegadoSecretMigrationResult {
+  const raw = readStoredLegadoRaw()
+  const plain = typeof raw.accessToken === 'string' ? raw.accessToken.trim() : ''
+  const hadEnc = typeof raw.accessTokenEnc === 'string' && !!raw.accessTokenEnc.trim()
+  if (hadEnc || !plain) return { status: 'none' }
+  if (!legadoEncryptionSupported()) return { status: 'unsupported' }
+  const enc = encryptLegadoToken(plain)
+  if (!enc) return { status: 'failed' }
+  const verify = decryptLegadoToken(enc)
+  if (!verify.ok || verify.token !== plain) return { status: 'failed' }
+  const next: Record<string, any> = { ...raw, accessTokenEnc: enc }
+  delete next.accessToken
+  try {
+    utoolsAny()?.dbStorage?.setItem?.(LEGADO_CONFIG_KEY, next)
+    return { status: 'migrated' }
+  } catch {
+    return { status: 'failed' }
+  }
 }
 
 function toStringArray(raw: unknown): string[] {

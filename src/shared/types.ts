@@ -3,6 +3,9 @@
 
 import type { BookSource, SearchResultItem } from './source-types'
 import type { LegadoBookshelfResult } from '../../node/legado'
+import type { CacheNamespace } from './cache-keys'
+
+export type { CacheNamespace } from './cache-keys'
 
 export type { BookSource, SearchResultItem } from './source-types'
 
@@ -182,6 +185,52 @@ export const DEFAULT_LEGADO_CONFIG: LegadoConfig = {
   url: '',
 }
 
+export interface PickLocalBooksResult {
+  ok: boolean
+  canceled: boolean
+  error?: string
+  files: { path: string; md5: string | null; result: LocalParseResult }[]
+  /** 仅「导入当前文件夹」提供：本次读取的目录 */
+  folder?: string
+}
+
+export interface LocalCacheStatsResult {
+  supported: boolean
+  files: number
+  bytes: number
+  namespaces: Record<string, { files: number; bytes: number }>
+}
+
+export interface LocalCacheClearResult {
+  supported: boolean
+  removed: number
+  bytes: number
+  error?: string
+}
+
+export interface LastExportInfo {
+  exists: boolean
+  name: string
+  path: string
+  kind: string
+}
+
+export interface ShareCardInput {
+  title: string
+  author?: string
+  progress?: number
+  quote: string
+  theme?: 'light' | 'dark'
+}
+
+export interface ShareCardRenderResult {
+  ok: boolean
+  dataUrl?: string
+  width?: number
+  height?: number
+  error?: string
+}
+
 /** preload（window.api）暴露给渲染层的 API 契约 */
 export interface PreloadApi {
   // ---- 本地文件（路径只来自 preload 自己的对话框 / uTools 文件入口）----
@@ -240,6 +289,31 @@ export interface PreloadApi {
   sendReaderMessage(win: any, msg: any): void
   onReaderMessage(cb: (msg: any) => void): void
   removeReaderSystemMenu(win: any): Promise<void>
+
+  // ---- 本地缓存目录（固定用途：只接受白名单 namespace + 逻辑 key，不接受路径）----
+  cacheGet(namespace: CacheNamespace, key: string): string | null
+  cacheSet(namespace: CacheNamespace, key: string, rawJson: string): boolean
+  cacheRemove(namespace: CacheNamespace, key: string): boolean
+  cacheStats(): LocalCacheStatsResult
+  cacheClear(namespace?: CacheNamespace): LocalCacheClearResult
+
+  // ---- 系统导入辅助（只读 uTools 授权目录 / 类型图标）----
+  /** 读取当前活动文件管理器目录里的直接子书文件（.txt/.epub/.mobi，最多 50 个）并解析 */
+  pickCurrentFolderBooks(): Promise<PickLocalBooksResult>
+  /** 文件类型图标（只接受固定扩展名/固定类型，不接受任意路径） */
+  getBookFileIcons(): { txt: string; epub: string; mobi: string; folder: string }
+
+  // ---- 最近导出的文件（零路径参数：只操作插件自己刚写出的文件）----
+  getLastExportInfo(): LastExportInfo | null
+  revealLastExport(): { ok: boolean; error?: string }
+  copyLastExport(): { ok: boolean; error?: string }
+  startDragLastExport(): { ok: boolean; error?: string }
+  trashLastExport(): Promise<{ ok: boolean; error?: string }>
+
+  // ---- 书卡（Sharp 在 preload 内生成，不接受路径；保存路径由 preload 对话框决定）----
+  renderShareCard(input: ShareCardInput): Promise<ShareCardRenderResult>
+  copyLastShareCard(): { ok: boolean; error?: string }
+  saveLastShareCard(): Promise<{ ok: boolean; canceled: boolean; path: string; error: string }>
 
   // ---- 杂项 ----
   splitTextToChunks(text: string, chunkSize?: number): string[]

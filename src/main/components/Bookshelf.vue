@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { Book } from '../../shared/types'
 import Icon from './Icon.vue'
 import BookCard from './BookCard.vue'
+import ExportResultActions from './ExportResultActions.vue'
 import { getBook, getTags, saveBook, saveTags } from '../storage'
 import { getStats } from '../stats'
 import { clampShelfColumns, getShelfColumns, saveShelfColumns, shelfScale } from '../shelfColumns'
@@ -40,6 +41,7 @@ const emit = defineEmits<{
   (e: 'global-search', query?: string): void
   (e: 'daily-recommend'): void
   (e: 'new-chapter-brief', book: Book): void
+  (e: 'share-card', book: Book): void
   (e: 'mask'): void
   (e: 'close-reader'): void
   (e: 'update:query', value: string): void
@@ -71,6 +73,9 @@ const note = ref('')
 const exporting = ref(false)
 const flashMsg = ref('')
 let flashTimer: ReturnType<typeof setTimeout> | null = null
+/** 书单/批量导出成功后的操作条（定位/复制/拖拽/回收站只作用于 preload 记录的最近导出文件） */
+const exportReady = ref(false)
+const exportVersion = ref(0)
 
 /** 每行本数 4–8：v11 收进「更多」菜单首屏设置区（默认 5，ui/shelf-columns 持久化） */
 const columns = ref(getShelfColumns())
@@ -323,6 +328,10 @@ async function exportBookList(): Promise<void> {
       kind: 'txt',
     })
     ok = !!(res && res.ok)
+    if (ok) {
+      exportReady.value = true
+      exportVersion.value++
+    }
   } catch (e: any) {
     flash('导出书单失败：' + String(e?.message || e))
     return
@@ -471,12 +480,26 @@ async function exportSelected(): Promise<void> {
   try {
     const res = await batchExportBooks(selectedBooks.value, dir)
     note.value = `已导出 ${res.ok} 本${res.failed ? `（${res.failed} 本失败）` : ''}到 ${res.dir}`
+    if (res.ok > 0) {
+      exportReady.value = true
+      exportVersion.value++
+    }
   } catch (e: any) {
     note.value = '导出失败：' + String(e?.message || e)
   } finally {
     exporting.value = false
   }
 }
+
+/** 搜索框推送「有更新」：直接切到更新筛选（由 App 通过 ref 调用）。 */
+function showUpdates(): void {
+  updateOnly.value = true
+  catOpen.value = false
+  sortOpen.value = false
+  moreOpen.value = false
+}
+
+defineExpose({ showUpdates })
 </script>
 
 <template>
@@ -628,6 +651,13 @@ async function exportSelected(): Promise<void> {
       </div>
     </div>
 
+    <ExportResultActions
+      v-if="exportReady"
+      class="shelf-export-actions"
+      :version="exportVersion"
+      @trashed="exportReady = false"
+    />
+
     <!-- 启动行内更新提示：源码保留（bookUpdates 测试标记）；新「有更新」横排可见时不再同时出现（8.3-13 视觉去重） -->
     <div v-if="showUpdateNotice && !updatedCount && !hasQuery" class="update-notice" role="status" aria-live="polite">
       <span class="un-dot" aria-hidden="true"></span>
@@ -681,6 +711,9 @@ async function exportSelected(): Promise<void> {
           </div>
           <button class="hero-go" type="button" @click="continueBook && emit('open', continueBook)">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" /></svg>{{ continueHasHistory ? '继续阅读' : '开始阅读' }}
+          </button>
+          <button class="hero-card-btn" type="button" title="用这本书生成一张书卡 / 金句图" @click="continueBook && emit('share-card', continueBook)">
+            生成书卡
           </button>
         </div>
       </section>
@@ -1261,6 +1294,22 @@ async function exportSelected(): Promise<void> {
 .hero-go svg { width: 12px; height: 12px; fill: currentColor; }
 .hero-go:hover { transform: translateY(-1px) scale(1.02); box-shadow: 0 16px 28px -12px rgba(0, 0, 0, .6); }
 .hero-go:active { transform: scale(.96); }
+.hero-card-btn {
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, .26);
+  background: rgba(255, 255, 255, .10);
+  color: rgba(255, 255, 255, .9);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: .03em;
+  backdrop-filter: blur(8px);
+  transition: background .2s var(--ease-out), transform .2s var(--spring);
+}
+.hero-card-btn:hover { background: rgba(255, 255, 255, .18); transform: translateY(-1px); }
+.hero-card-btn:active { transform: scale(.96); }
+.shelf-export-actions { margin-top: 8px; }
 
 /* ---------- 「有更新」横向行（白卡圆角 18px） ---------- */
 .updates-area { flex: none; min-width: 0; }

@@ -1,16 +1,18 @@
 #!/usr/bin/env node
 /**
- * 墨玉阅读 1.4.0「浮玉」UI 视觉验证截图脚本（docs/FUYU-1.4.0-PLAN.md §8.8 / M8）
+ * 墨玉阅读 1.5.0「浮玉 2.0 智能版」UI 视觉验证截图脚本（扩展自 1.4.0 浮玉脚本）
  *
  * 用 headless Edge + CDP 打开 dist/index.html，在页面脚本执行前注入
  * window.utools / window.api 的模拟实现和 ui-shot-fixture.json 的演示数据，
- * 通过真实 DOM 点击 / 输入走每个界面与状态，截图落盘到 docs/fuyu-1.4.0-shots/，
+ * 通过真实 DOM 点击 / 输入走每个界面与状态，截图落盘到 docs/fuyu-1.5.0-shots/（保留 1.4.0 旧目录不动），
  * 并在每张截图前做硬断言（preload/runtime 诊断条、横向溢出、console.error / 异常、rail 可见）。
  *
  * 另外还包含：
  *  - M2 行为断言：列表视图 / 排序 / 分类 / 多选 在「统计 → 书架」往返后保持
  *  - 三处书源入口（rail / 在线搜书 / 每日推荐；另附更多菜单）最终进入书源视图
  *  - 设置面板 5 个 tab 在 1280×900 与 800×600 下的面板横向溢出几何断言
+ *  - 1.5.0 新场景：主题三态跟随系统、AI 模型/思考/工具设置、后台每日更新授权、书卡弹窗、导入菜单、
+ *    书单导出操作条、搜索框推送「有更新」筛选（书卡与调度均为页面 mock，不代表真实 Sharp/uTools 运行时）
  *  - 第二遍以 --enable-gpu --use-gl=angle --use-angle=swiftshader 启动 Edge 截 99-glass-gpu-check.png，
  *    与 --disable-gpu 的 01-shelf-light.png 做像素差异对比 + 打印 computed backdropFilter
  *
@@ -33,7 +35,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(HERE, '..')
 const FIXTURE_PATH = path.join(HERE, 'ui-shot-fixture.json')
 const MAIN_HTML = path.join(ROOT, 'dist', 'index.html')
-const OUT_DIR = path.join(ROOT, 'docs', 'fuyu-1.4.0-shots')
+const OUT_DIR = path.join(ROOT, 'docs', 'fuyu-1.5.0-shots')
 const VIEWPORT = { width: 1280, height: 900 }
 const NARROW = { width: 800, height: 600 }
 
@@ -282,6 +284,16 @@ function buildMainSeed(fx) {
   const now = Date.now();
   const store = Object.create(null);
   const attachments = Object.create(null);
+  const localFiles = Object.create(null);
+  let systemDark = false;
+  const mqListeners = [];
+  let schedules = [];
+  window.__mockSchedules = schedules;
+  window.__mockLocalFiles = localFiles;
+  // 演示用本地缓存（不是真实用户数据）；menu-cache 仍在 store 里作为旧键回退种子
+  localFiles['batch|demo:0'] = JSON.stringify({ index: 0, title: '演示章节', content: '演示缓存正文' });
+  localFiles['batch|demo:1'] = JSON.stringify({ index: 1, title: '演示章节 2', content: '演示缓存正文 2' });
+  localFiles['ai|main'] = JSON.stringify({ demo: { text: '演示 AI 结果', at: 1 } });
 
   function pad(n) { return String(n).padStart(2, '0'); }
   function dateKey(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
@@ -336,6 +348,8 @@ function buildMainSeed(fx) {
     store['ui/shelf-columns'] = DATA.shelfColumns;
     store['settings/legado'] = DATA.legado;
     store['ui/reading-stats'] = buildStats();
+    // 旧场景使用手动浅色（保持 1.4.0 截图行为）；三态默认 system 的验证由新场景显式切换
+    store['ui/theme'] = 'light';
     // 附件文档（仅用于备份概览的条数 / 大小展示，不读内容）
     store['reader/1797830582250/content0'] = undefined;
     attachments['reader/1797830582250/content0'] = { '0': { content_type: 'text/plain', length: 775 } };
@@ -351,9 +365,28 @@ function buildMainSeed(fx) {
 
   window.utools = {
     isWindows: function () { return true; },
+    isDarkColors: function () { return systemDark; },
     getAppVersion: function () { return '5.4.3'; },
     getCursorScreenPoint: function () { return { x: 100, y: 100 }; },
     showNotification: function () {},
+    allAiModels: async function () {
+      return [
+        { id: 'moyu-fast', label: '松玉·快速', icon: '', cost: 1 },
+        { id: 'moyu-vision', label: '松玉·视觉', icon: '', cost: 3, vision: true },
+      ];
+    },
+    requestSchedule: async function (s) {
+      schedules = schedules.filter(function (x) { return x.code !== s.code; });
+      schedules.push({ code: s.code, label: s.label, trigger: s.trigger, successCount: 0, failureCount: 0 });
+      window.__mockSchedules = schedules;
+    },
+    getSchedules: function () { return schedules.slice(); },
+    removeSchedule: function (code) {
+      var before = schedules.length;
+      schedules = schedules.filter(function (x) { return x.code !== code; });
+      window.__mockSchedules = schedules;
+      if (schedules.length === before) throw new Error('not found');
+    },
     onPluginEnter: function (cb) { window.__pluginEnter = cb; },
     onPluginOut: function (cb) { window.__pluginOut = cb; },
     showOpenDialog: function () { return []; },
@@ -393,6 +426,27 @@ function buildMainSeed(fx) {
       setItem: function (k, v) { store[k] = v; },
       removeItem: function (k) { delete store[k]; },
     },
+  };
+
+  // 跟随系统主题 mock：prefers-color-scheme 监听与切换（仅截图用）
+  window.matchMedia = function (query) {
+    var isDarkQuery = String(query || '').indexOf('prefers-color-scheme: dark') >= 0;
+    var mq = {
+      matches: isDarkQuery ? systemDark : false,
+      media: String(query || ''),
+      addEventListener: function (type, cb) {
+        if (type === 'change' && typeof cb === 'function') mqListeners.push(cb);
+      },
+      removeEventListener: function (type, cb) {
+        var i = mqListeners.indexOf(cb);
+        if (i >= 0) mqListeners.splice(i, 1);
+      },
+    };
+    return mq;
+  };
+  window.__setSystemDark = function (dark) {
+    systemDark = !!dark;
+    mqListeners.slice().forEach(function (cb) { try { cb({ matches: systemDark }); } catch (e) {} });
   };
 
   function srcByName(name) {
@@ -491,6 +545,86 @@ function buildMainSeed(fx) {
     onReaderMessage: function (cb) { window.__onReaderMessage = cb; },
     removeReaderSystemMenu: async function () {},
     splitTextToChunks: function (text) { return [String(text || '')]; },
+    // 1.5.0：本地缓存目录 mock（替代同步库缓存；旧键仍作回退种子）
+    cacheGet: function (ns, key) {
+      var k = String(ns) + '|' + String(key);
+      return Object.prototype.hasOwnProperty.call(localFiles, k) ? localFiles[k] : null;
+    },
+    cacheSet: function (ns, key, raw) {
+      localFiles[String(ns) + '|' + String(key)] = String(raw);
+      return true;
+    },
+    cacheRemove: function (ns, key) {
+      delete localFiles[String(ns) + '|' + String(key)];
+      return true;
+    },
+    cacheStats: function () {
+      var files = 0, bytes = 0, namespaces = {};
+      Object.keys(localFiles).forEach(function (k) {
+        var ns = k.split('|')[0];
+        var size = String(localFiles[k]).length;
+        files++; bytes += size;
+        if (!namespaces[ns]) namespaces[ns] = { files: 0, bytes: 0 };
+        namespaces[ns].files++; namespaces[ns].bytes += size;
+      });
+      return { supported: true, files: files, bytes: bytes, namespaces: namespaces };
+    },
+    cacheClear: function (ns) {
+      var keys = Object.keys(localFiles).filter(function (k) { return ns === undefined || k.indexOf(String(ns) + '|') === 0; });
+      for (var i = 0; i < keys.length; i++) delete localFiles[keys[i]];
+      return { supported: true, removed: keys.length, bytes: 0 };
+    },
+    getBookFileIcons: function () { return { txt: '', epub: '', mobi: '', folder: '' }; },
+    pickCurrentFolderBooks: async function () {
+      return { ok: false, canceled: false, error: '演示环境不支持读取当前文件夹，请用「选择本地文件」', files: [] };
+    },
+    saveTextFile: async function (text, opts) {
+      var name = String((opts && opts.defaultName) || '导出.txt');
+      window.__lastExport = { exists: true, name: name, path: '<demo>/' + name, kind: String((opts && opts.kind) || 'txt') };
+      return { ok: true, canceled: false, path: window.__lastExport.path, error: '' };
+    },
+    getLastExportInfo: function () {
+      return window.__lastExport ? JSON.parse(JSON.stringify(window.__lastExport)) : null;
+    },
+    revealLastExport: function () { window.__lastExportAction = 'reveal'; return { ok: true }; },
+    copyLastExport: function () { window.__lastExportAction = 'copy'; return { ok: true }; },
+    startDragLastExport: function () { window.__lastExportAction = 'drag'; return { ok: true }; },
+    trashLastExport: async function () { window.__lastExportAction = 'trash'; window.__lastExport = null; return { ok: true }; },
+    // 书卡：截图脚本只用 Canvas 画一张演示图（不是 Sharp 产物，真实书卡需在 uTools 运行时生成）
+    renderShareCard: async function (input) {
+      var c = document.createElement('canvas');
+      c.width = 540; c.height = 720;
+      var g = c.getContext('2d');
+      if (g) {
+        g.fillStyle = input && input.theme === 'dark' ? '#0d1f1b' : '#f7f2e7';
+        g.fillRect(0, 0, 540, 720);
+        g.fillStyle = input && input.theme === 'dark' ? '#8fe0c7' : '#0f7b68';
+        g.fillRect(48, 52, 40, 40);
+        g.font = 'bold 34px "Songti SC", "SimSun", serif';
+        g.fillStyle = input && input.theme === 'dark' ? '#f1eadb' : '#1c2a25';
+        g.fillText('墨玉阅读 · 书卡', 104, 82);
+        g.font = 'bold 36px "Songti SC", "SimSun", serif';
+        var cardTitle = String((input && input.title) || '书名');
+        g.fillText(Array.from(cardTitle).length > 14 ? Array.from(cardTitle).slice(0, 13).join('') + '…' : cardTitle, 48, 210);
+        g.font = '22px "Microsoft YaHei", sans-serif';
+        g.fillStyle = '#52665e';
+        g.fillText('〔' + String((input && input.author) || '佚名') + '〕', 48, 252);
+        g.font = '25px "Songti SC", "SimSun", serif';
+        g.fillStyle = input && input.theme === 'dark' ? '#f1eadb' : '#1c2a25';
+        var cardQuote = Array.from(String((input && input.quote) || ''));
+        var cardLines = [];
+        for (var qi = 0; qi < cardQuote.length && cardLines.length < 3; qi += 15) cardLines.push(cardQuote.slice(qi, qi + 15).join(''));
+        if (!cardLines.length) cardLines.push('');
+        cardLines[0] = '“' + cardLines[0];
+        cardLines[cardLines.length - 1] = cardLines[cardLines.length - 1] + '”';
+        for (var li = 0; li < cardLines.length; li++) g.fillText(cardLines[li], 48, 360 + li * 42);
+        g.fillStyle = input && input.theme === 'dark' ? '#8fe0c7' : '#0f7b68';
+        g.fillRect(48, 610, 444 * Math.max(0, Math.min(100, Number(input && input.progress) || 0)) / 100, 6);
+      }
+      return { ok: true, dataUrl: c.toDataURL('image/png'), width: 1080, height: 1440 };
+    },
+    copyLastShareCard: function () { window.__lastShareCardAction = 'copy'; return { ok: true }; },
+    saveLastShareCard: async function () { window.__lastShareCardAction = 'save'; return { ok: true, canceled: false, path: '<demo>/墨玉书卡.png', error: '' }; },
   };
 
   window.api = new Proxy(api, {
@@ -1397,7 +1531,7 @@ async function runScenarios(page, cdp) {
   const es = await ev(`(() => {
     const el = document.querySelector('.empty-state[aria-label="书架还是空的"]');
     const b = el ? el.getBoundingClientRect() : null;
-    const btns = el ? Array.prototype.slice.call(el.querySelectorAll('.empty-actions button')).map(function (x) { return (x.textContent || '').replace(/\\s+/g, ' ').trim(); }) : [];
+    const btns = el ? Array.prototype.slice.call(el.querySelectorAll('.empty-actions button')).map(function (x) { return (x.textContent || '').replace(/\\s+/g, ' ').trim(); }).filter(function (t) { return !!t; }) : [];
     return {
       exists: !!el, visible: !!b && b.width > 10 && b.height > 10,
       rect: b ? { x: Math.round(b.x), y: Math.round(b.y), w: Math.round(b.width), h: Math.round(b.height) } : null,
@@ -1687,6 +1821,168 @@ async function runScenarios(page, cdp) {
   record('behavior', 'm2-state', '列表视图与排序结果保持（.grid.is-list 仍在、首卡与计数不变）', postState.isList && postState.viewPressedAria === '列表视图' && postState.firstCardName === preState.firstCardName && postState.countText === preState.countText, `isList=${postState.isList} pressedAria=${postState.viewPressedAria} first="${preState.firstCardName}"→"${postState.firstCardName}" count="${postState.countText}"`)
   ret.state = { preState, midState, postState }
   results.retention = ret
+
+  /* ================================================================== *
+   * N. 1.5.0「浮玉 2.0 智能版」新增场景（新截图目录，不影响 1.4.0 旧图）
+   * ================================================================== */
+  console.log('\n=== N. 1.5.0：主题三态 / 模型设置 / 调度 / 书卡 / 导入菜单 / 导出操作 ===')
+  await page.setViewport(VIEWPORT.width, VIEWPORT.height)
+  await page.loadMain()
+  // N1 主题三态：手动 light → 三态循环到 system → 跟随系统变深；再切到手动 light 后不受系统影响
+  await clickSel('.rail-theme')
+  await page.waitFor(`document.documentElement.dataset.theme === 'dark'`, 3000, 'theme light→dark')
+  await clickSel('.rail-theme')
+  await page.waitFor(`document.documentElement.dataset.theme === 'light'`, 3000, 'theme dark→system(light)')
+  await sleep(180)
+  const systemLabel = await ev(`document.querySelector('.rail-theme').getAttribute('aria-label') || ''`)
+  record('behavior', 'theme-15', '三态循环到「跟随系统」时标签说明系统模式', systemLabel.indexOf('跟随系统') >= 0, systemLabel)
+  await ev(`window.__setSystemDark(true)`)
+  await page.waitFor(`document.documentElement.dataset.theme === 'dark'`, 3000, 'system theme dark')
+  await sleep(280)
+  const sysDark = await ev(`(() => { const b = document.querySelector('.rail-theme'); return { theme: document.documentElement.dataset.theme, label: b.getAttribute('aria-label') || '', pressed: b.getAttribute('aria-pressed') }; })()`)
+  record('behavior', 'theme-15', 'follow system（system 模式）随 prefers-color-scheme 变深，aria-pressed 同步', sysDark.theme === 'dark' && sysDark.pressed === 'true' && sysDark.label.indexOf('跟随系统') >= 0, JSON.stringify(sysDark))
+  await capture('30-theme-system-dark')
+  await clickSel('.rail-theme')
+  await page.waitFor(`document.documentElement.dataset.theme === 'light'`, 3000, 'manual light override')
+  await ev(`window.__setSystemDark(false); window.__setSystemDark(true)`)
+  await sleep(220)
+  const manualLight = await ev(`(() => { const b = document.querySelector('.rail-theme'); return { theme: document.documentElement.dataset.theme, label: b.getAttribute('aria-label') || '' }; })()`)
+  record('behavior', 'theme-15', '手动 light 覆盖后系统变深也不跟随', manualLight.theme === 'light' && manualLight.label.indexOf('跟随系统') < 0, JSON.stringify(manualLight))
+
+  // N2 设置：AI 模型列表 / 其他页的后台更新、本地缓存、隐私；启用并保存每日任务
+  await page.loadMain()
+  await clickSel('button[aria-label="阅读设置"]')
+  await page.waitFor(
+    `(() => { const d = document.querySelector('.mask .dialog[role="dialog"][aria-label="阅读设置"]'); if (!d) return false; const b = d.getBoundingClientRect(); return b.width > 10 && b.height > 10; })()`,
+    4000,
+    'settings dialog 15',
+  )
+  await clickIn('.mask .dialog[aria-label="阅读设置"] .tabs', 'AI 功能', true)
+  await page.waitFor(`(() => { const p = document.querySelector('.mask .dialog[aria-label="阅读设置"] .panel[role="tabpanel"]'); return !!p && p.getAttribute('aria-label') === 'AI 功能'; })()`, 3000, 'ai tab 15')
+  await sleep(450)
+  const ai15 = await ev(`(() => {
+    const p = document.querySelector('.mask .dialog[aria-label="阅读设置"] .panel[role="tabpanel"]');
+    const sel = p ? p.querySelector('#rs-aiModel') : null;
+    return {
+      optionTexts: sel ? Array.prototype.map.call(sel.options, function (o) { return o.textContent || ''; }) : [],
+      thinking: !!(p && p.querySelector('#rs-aiThinking')),
+      tools: !!(p && p.querySelector('#rs-aiTools')),
+      scrollOk: p ? p.scrollWidth <= p.clientWidth + 1 : false,
+    };
+  })()`)
+  record('behavior', 'ai-15', 'AI 功能页显示模型下拉（含 cost/vision）、思考模式与只读工具开关，且无横向溢出', ai15.thinking && ai15.tools && ai15.optionTexts.some((t) => t.indexOf('松玉·快速') >= 0 && t.indexOf('消耗 1') >= 0) && ai15.optionTexts.some((t) => t.indexOf('视觉') >= 0) && ai15.scrollOk, JSON.stringify(ai15))
+  await capture('31-settings-ai-models')
+  await clickIn('.mask .dialog[aria-label="阅读设置"] .tabs', '其他', true)
+  await page.waitFor(`(() => { const p = document.querySelector('.mask .dialog[aria-label="阅读设置"] .panel[role="tabpanel"]'); return !!p && p.getAttribute('aria-label') === '其他'; })()`, 3000, 'other tab 15')
+  await sleep(350)
+  const other15 = await ev(`(() => {
+    const p = document.querySelector('.mask .dialog[aria-label="阅读设置"] .panel[role="tabpanel"]');
+    const cache = p ? p.querySelector('#rs-cacheStats') : null;
+    return {
+      updateEnabled: !!(p && p.querySelector('#rs-updateEnabled')),
+      cacheText: cache ? (cache.textContent || '').replace(/\\s+/g, ' ').trim() : '',
+      privacy: p ? (p.textContent || '').indexOf('内容保护') >= 0 : false,
+      scrollOk: p ? p.scrollWidth <= p.clientWidth + 1 : false,
+    };
+  })()`)
+  record('behavior', 'settings-15', '其他页显示后台更新/本地缓存（有占用）/隐私说明，无横向溢出', other15.updateEnabled && /\d+ 个缓存文件/.test(other15.cacheText) && !/：0 个缓存文件/.test(other15.cacheText) && other15.privacy && other15.scrollOk, JSON.stringify(other15))
+  await capture('32-settings-other-smart')
+  await ev(`document.querySelector('#rs-updateEnabled').click()`)
+  await sleep(120)
+  await clickSel('.mask .dialog[aria-label="阅读设置"] .foot .btn.primary')
+  await page.waitFor(`!document.querySelector('.mask .dialog[aria-label="阅读设置"]')`, 5000, 'settings saved/closed with schedule')
+  await sleep(250)
+  const sched15 = await ev(`(() => {
+    const list = window.__mockSchedules || [];
+    const stored = window.utools.dbStorage.getItem('ui/update-schedule');
+    return { count: list.length, code: list[0] && list[0].code, cron: list[0] && list[0].trigger && list[0].trigger.cron, stored: stored };
+  })()`)
+  record('behavior', 'schedule-15', '用户在设置保存时同意：创建每日 Cron 任务并持久化 enabled=true', sched15.count === 1 && sched15.code === 'moyu-daily-update-check' && sched15.cron === '0 9 * * *' && !!sched15.stored && sched15.stored.enabled === true, JSON.stringify(sched15))
+  await clickSel('button[aria-label="阅读设置"]')
+  await page.waitFor(`!!document.querySelector('.mask .dialog[aria-label="阅读设置"]')`, 4000, 'settings reopen 15')
+  await clickIn('.mask .dialog[aria-label="阅读设置"] .tabs', '其他', true)
+  await page.waitFor(`(() => { const p = document.querySelector('.mask .dialog[aria-label="阅读设置"] .panel[role="tabpanel"]'); return !!p && p.getAttribute('aria-label') === '其他'; })()`, 3000, 'other tab reopen 15')
+  await sleep(350)
+  const status15 = await ev(`(() => { const p = document.querySelector('.mask .dialog[aria-label="阅读设置"] .panel[role="tabpanel"]'); return p ? (p.textContent || '').replace(/\\s+/g, ' ') : ''; })()`)
+  record('behavior', 'schedule-15', '重新打开设置：显示任务已创建与时间 09:00', status15.indexOf('已创建') >= 0 && status15.indexOf('09:00') >= 0, `“已创建”=${status15.indexOf('已创建') >= 0}`)
+  await capture('33-settings-other-schedule-enabled')
+  await clickSel('.mask .dialog[aria-label="阅读设置"] button[aria-label="关闭阅读设置"]')
+  await page.waitFor(`!document.querySelector('.mask .dialog[aria-label="阅读设置"]')`, 3000, 'settings closed 15')
+
+  // N3 书卡弹窗（mock 预览，非真实 Sharp 产物）
+  await page.loadMain()
+  await clickSel('.hero-card-btn')
+  await page.waitFor(`!!document.querySelector('.mask .dialog[aria-label="书卡"]')`, 4000, 'share dialog visible')
+  await page.waitFor(`!!document.querySelector('.mask .dialog[aria-label="书卡"] .preview-img')`, 5000, 'share preview generated')
+  await sleep(300)
+  const share15 = await ev(`(() => {
+    const d = document.querySelector('.mask .dialog[aria-label="书卡"]');
+    const b = d.getBoundingClientRect();
+    const body = d.querySelector('.body');
+    const img = d.querySelector('.preview-img');
+    const buttons = Array.prototype.map.call(d.querySelectorAll('.actions .btn'), function (x) { return (x.textContent || '').replace(/\\s+/g, ' ').trim(); });
+    return {
+      rectOk: b.width > 10 && b.height > 10 && b.right <= window.innerWidth + 1 && b.left >= -1 && b.bottom <= window.innerHeight + 1,
+      dialogScrollOk: d.scrollWidth <= d.clientWidth + 1,
+      bodyScrollOk: body ? body.scrollWidth <= body.clientWidth + 1 : false,
+      imgOk: !!img && img.naturalWidth === 540 && img.naturalHeight === 720,
+      buttons: buttons,
+    };
+  })()`)
+  record('behavior', 'share-15', '书卡弹窗可见、无横向溢出、Canvas 演示预览已生成（非 Sharp）且提供重新生成/保存/复制', share15.rectOk && share15.dialogScrollOk && share15.bodyScrollOk && share15.imgOk && share15.buttons.some((x) => x.indexOf('保存 PNG') >= 0) && share15.buttons.some((x) => x.indexOf('复制图片') >= 0), JSON.stringify(share15))
+  await capture('34-share-card')
+  await clickIn('.mask .dialog[aria-label="书卡"] .actions', '复制图片', true)
+  await clickIn('.mask .dialog[aria-label="书卡"] .actions', '保存 PNG', true)
+  await sleep(200)
+  const shareActs = await ev(`({ copy: window.__lastShareCardAction || '' })`)
+  record('behavior', 'share-15', '复制/保存书卡按钮调用 preload 固定方法（mock）', shareActs.copy === 'save', `最后动作=${shareActs.copy}`)
+  await clickSel('.mask .dialog[aria-label="书卡"] button[aria-label="关闭书卡"]')
+  await page.waitFor(`!document.querySelector('.mask .dialog[aria-label="书卡"]')`, 3000, 'share dialog closed')
+
+  // N4 导入菜单
+  await page.loadMain()
+  await clickSel('.import-menu-btn')
+  await page.waitFor(`!!document.querySelector('.import-menu')`, 3000, 'import menu open')
+  await sleep(220)
+  const imp15 = await ev(`(() => { const m = document.querySelector('.import-menu'); const b = m ? m.getBoundingClientRect() : null; return { text: m ? (m.textContent || '').replace(/\\s+/g, ' ').trim() : '', inside: !!b && b.right <= window.innerWidth + 1 && b.left >= -1 && b.bottom <= window.innerHeight + 1 }; })()`)
+  record('behavior', 'import-15', 'topbar 下拉提供「选择本地文件 / 导入当前文件夹」且菜单在视口内', imp15.text.indexOf('导入当前文件夹') >= 0 && imp15.text.indexOf('选择本地文件') >= 0 && imp15.inside, JSON.stringify(imp15))
+  await capture('35-import-menu')
+  await ev(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))`)
+  await page.waitFor(`!document.querySelector('.import-menu')`, 3000, 'import menu closed')
+
+  // N5 导出操作条：书单导出成功后出现定位/复制/拖拽/回收站
+  await page.loadMain()
+  await clickSel('button[aria-label="更多设置"]')
+  await page.waitFor(`!!document.querySelector('.more-menu')`, 3000, 'more menu 15')
+  await clickIn('.more-menu', '导出书单', true)
+  await page.waitFor(`!!document.querySelector('.shelf-export-actions')`, 4000, 'export actions visible')
+  await sleep(280)
+  const exp15 = await ev(`(() => {
+    const el = document.querySelector('.shelf-export-actions');
+    const b = el ? el.getBoundingClientRect() : null;
+    return {
+      text: el ? (el.textContent || '').replace(/\\s+/g, ' ').trim() : '',
+      buttons: el ? Array.prototype.map.call(el.querySelectorAll('.ea-btn'), function (x) { return (x.textContent || '').trim(); }) : [],
+      inside: !!b && b.right <= window.innerWidth + 1 && b.left >= -1,
+      name: el && el.querySelector('.ea-name') ? el.querySelector('.ea-name').textContent : '',
+    };
+  })()`)
+  record('behavior', 'export-15', '导出书单后出现操作条：在文件夹显示/复制文件/拖到外部应用/移入回收站，且不横向溢出', exp15.inside && exp15.name.indexOf('墨玉书单.txt') >= 0 && ['在文件夹中显示', '复制文件', '拖到外部应用', '移入回收站'].every((t) => exp15.buttons.indexOf(t) >= 0 || exp15.text.indexOf(t) >= 0), JSON.stringify(exp15))
+  await capture('36-export-actions')
+  await clickIn('.shelf-export-actions', '在文件夹中显示', true)
+  await sleep(120)
+  const expAction = await ev(`window.__lastExportAction || ''`)
+  record('behavior', 'export-15', '点击「在文件夹中显示」只调用 preload 的零参数 revealLastExport（mock 记录）', expAction === 'reveal', `action=${expAction}`)
+
+  // N6 搜索框推送选择「有更新」→ 进入更新筛选
+  await page.loadMain()
+  const beforePush = await ev(`({ cards: document.querySelectorAll('.grid .book-card').length })`)
+  await ev(`window.__moyuQuickAction = { kind: 'updates', at: Date.now() }; window.dispatchEvent(new CustomEvent('moyu:plugin-enter', { detail: { code: 'secret-reader', type: 'text', payload: '阅读' } }))`)
+  await page.waitFor(`!!document.querySelector('.upd-filter.is-active')`, 4000, 'quick updates filter active')
+  await sleep(300)
+  const push15 = await ev(`(() => ({ cards: document.querySelectorAll('.grid .book-card').length, active: !!document.querySelector('.upd-filter.is-active'), pending: window.__moyuQuickAction || null }))()`)
+  record('behavior', 'quick-15', '搜索框推送「有更新」选择进入后消费一次并打开更新筛选', push15.active && push15.pending === null && push15.cards <= beforePush.cards, JSON.stringify({ beforePush, push15 }))
+  await capture('37-quick-updates-filter')
 
   // 结束时再收一次尾（防止异步 console.error 落在最后一次断言之后）
   await sleep(250)

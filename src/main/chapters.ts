@@ -1,6 +1,8 @@
 // 章节列表 + 内容搜索（主窗口渲染层用；纯逻辑，可单测）。
 import type { Book, ChapterItem } from '../shared/types'
+import { menuRef } from '../shared/cache-keys'
 import { splitChapters } from '../shared/chapterSplit'
+import { readCacheText, removeCacheText, writeCacheText } from './localCache'
 import { getReaderConfig } from './storage'
 import { getLegadoConfig } from './legadoSync'
 
@@ -52,7 +54,7 @@ export function parseMenuCache(raw: unknown): ChapterItem[] | null {
 
 function readMenuCache(bookId: string): ChapterItem[] | null {
   try {
-    return parseMenuCache(window.utools.dbStorage.getItem(menuCacheKey(bookId)))
+    return parseMenuCache(readCacheText(menuRef(bookId)))
   } catch (e) {
     console.error('读取章节缓存失败:', e)
     return null
@@ -61,7 +63,7 @@ function readMenuCache(bookId: string): ChapterItem[] | null {
 
 function writeMenuCache(bookId: string, chapters: ChapterItem[]): void {
   try {
-    window.utools.dbStorage.setItem(menuCacheKey(bookId), JSON.stringify(chapters))
+    if (!writeCacheText(menuRef(bookId), JSON.stringify(chapters))) throw new Error('写入本地章节缓存失败')
   } catch (e) {
     console.error('写入章节缓存失败:', e)
   }
@@ -70,13 +72,22 @@ function writeMenuCache(bookId: string, chapters: ChapterItem[]): void {
 /**
  * 清掉所有书的章节缓存 reader/<id>/menu-cache（chapterRegex 改变后调用）。
  * 清完下次 getChapters 会按新配置重新 splitChapters 并回写。
- * dbStorage 没有遍历 API，借 utools.db.allDocs('reader/') 枚举文档；返回清掉的条数。
+ * 新版本递归清理本地 menu 命名空间；同时扫同步库旧键，兼容回退/迁移残留。
  */
 export function clearAllMenuCaches(): number {
   let cleared = 0
   try {
+    const api = (globalThis as any).window?.api
+    if (api && typeof api.cacheClear === 'function') {
+      const r = api.cacheClear('menu')
+      cleared += Number(r?.removed) || 0
+    }
+  } catch (e) {
+    console.error('清除本地章节缓存失败:', e)
+  }
+  try {
     const allDocs = window.utools?.db?.allDocs
-    if (typeof allDocs !== 'function') return 0
+    if (typeof allDocs !== 'function') return cleared
     const docs = (allDocs('reader/') as any[]) || []
     for (const d of docs) {
       const id = String(d?._id ?? d?.id ?? '')

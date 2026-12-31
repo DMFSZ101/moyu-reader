@@ -4,6 +4,7 @@ import Icon from '../Icon.vue'
 import type { BookSource } from '../../../shared/source-types'
 import { collectSourceScripts, isSourceScriptConfirmed, sourceNeedsScriptConsent, approveSourceScripts } from '../../../shared/sourceScripts'
 import { getSources, hostOfUrl, importSourceFromTextOrUrl, mergeSources, saveSources } from '../../sourceStore'
+import { readBrowserUrl } from '../../systemAssist'
 
 type TestStatus = 'idle' | 'testing' | 'ok' | 'fail' | 'unavailable'
 interface TestState {
@@ -27,6 +28,7 @@ const testingAll = ref(false)
 const addInputEl = ref<HTMLTextAreaElement | null>(null)
 /** 审核整改：书源带可执行脚本时，先展示脚本原文 + 用户明确确认后才允许启用 */
 const scriptReview = ref<{ sources: BookSource[]; mode: 'import' | 'legado' | 'existing' } | null>(null)
+const readingBrowser = ref(false)
 /** 一键清空全部书源：需要二次确认，避免误删 */
 const confirmClearAll = ref(false)
 const scriptReviewGroups = computed(() =>
@@ -129,6 +131,26 @@ async function submitAdd(): Promise<void> {
     addError.value = String(e?.message || e || '导入失败')
   } finally {
     busy.value = false
+  }
+}
+
+/** 读取当前浏览器页地址填入输入框（由用户确认后手动点导入；不自动抓取/导入）。 */
+async function fillFromBrowser(): Promise<void> {
+  if (readingBrowser.value || busy.value) return
+  readingBrowser.value = true
+  addError.value = ''
+  notice.value = ''
+  try {
+    const res = await readBrowserUrl()
+    if (res.ok && res.url) {
+      addText.value = res.url
+      notice.value = '已填入当前浏览器页地址；请确认它是书源 JSON 地址后再点「导入」'
+      await nextTick(() => addInputEl.value?.focus())
+    } else {
+      addError.value = res.error || '读取浏览器当前页失败'
+    }
+  } finally {
+    readingBrowser.value = false
   }
 }
 
@@ -365,6 +387,9 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
         <p class="hint">请只导入你有权使用的书源；书源内容来自第三方，可能涉及版权内容。本插件不内置任何书源，亦不对第三方内容负责。</p>
         <p v-if="addError" class="err" role="alert">{{ addError }}</p>
         <div class="add-actions">
+          <button class="btn" type="button" :disabled="busy || readingBrowser" @click="fillFromBrowser">
+            {{ readingBrowser ? '读取中…' : '读取当前浏览器页' }}
+          </button>
           <button class="btn primary" type="button" :disabled="busy" @click="submitAdd">
             {{ busy ? '导入中…' : '导入' }}
           </button>

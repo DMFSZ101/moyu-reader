@@ -260,22 +260,36 @@ describe('readerAi: cache (ui/ai-cache)', () => {
 })
 
 describe('readerAi: settings (ui/ai-settings)', () => {
-  it('defaults: enabled true (explicit user trigger), sendBookTitle false', () => {
-    expect(DEFAULT_AI_SETTINGS).toEqual({ enabled: true, sendBookTitle: false })
+  it('defaults: enabled true (explicit user trigger), sendBookTitle false, default model/non-thinking/no tools', () => {
+    expect(DEFAULT_AI_SETTINGS).toEqual({
+      enabled: true,
+      sendBookTitle: false,
+      model: '',
+      thinking: false,
+      allowTools: false,
+    })
     expect(readAiSettings()).toEqual(DEFAULT_AI_SETTINGS)
   })
 
   it('normalizeAiSettings fills defaults for invalid/missing fields', () => {
     expect(normalizeAiSettings(undefined)).toEqual(DEFAULT_AI_SETTINGS)
-    expect(normalizeAiSettings({ enabled: false })).toEqual({ enabled: false, sendBookTitle: false })
-    expect(normalizeAiSettings('{"sendBookTitle":true}')).toEqual({ enabled: true, sendBookTitle: true })
+    expect(normalizeAiSettings({ enabled: false })).toEqual({ ...DEFAULT_AI_SETTINGS, enabled: false })
+    expect(normalizeAiSettings('{"sendBookTitle":true}')).toEqual({ ...DEFAULT_AI_SETTINGS, sendBookTitle: true })
     expect(normalizeAiSettings({ enabled: 'nope' })).toEqual(DEFAULT_AI_SETTINGS)
   })
 
+  it('normalizes new model/thinking/allowTools fields with invalid-value fallbacks', () => {
+    const s = normalizeAiSettings({ model: '  deepseek-chat  ', thinking: true, allowTools: 'yes' })
+    expect(s.model).toBe('deepseek-chat')
+    expect(s.thinking).toBe(true)
+    expect(s.allowTools).toBe(false)
+    expect(normalizeAiSettings({ model: 'x'.repeat(200) }).model).toHaveLength(120)
+  })
+
   it('saveAiSettings → readAiSettings round-trip through dbStorage', () => {
-    saveAiSettings({ enabled: false, sendBookTitle: true })
+    saveAiSettings({ enabled: false, sendBookTitle: true, model: 'm1', thinking: true, allowTools: true })
     expect(store.has(AI_SETTINGS_KEY)).toBe(true)
-    expect(readAiSettings()).toEqual({ enabled: false, sendBookTitle: true })
+    expect(readAiSettings()).toEqual({ enabled: false, sendBookTitle: true, model: 'm1', thinking: true, allowTools: true })
   })
 })
 

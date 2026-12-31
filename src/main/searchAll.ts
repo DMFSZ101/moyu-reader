@@ -9,8 +9,10 @@
 // searchHitPatch(book, hit) 给出点击跳转要写回 book 的补丁。
 
 import type { Book, ChapterItem } from '../shared/types'
+import { menuRef } from '../shared/cache-keys'
 import { isLocalBook } from './bookProgress'
-import { chapterIndexAt, menuCacheKey, parseMenuCache, searchInBook } from './chapters'
+import { chapterIndexAt, parseMenuCache, searchInBook } from './chapters'
+import { readCacheText } from './localCache'
 import { getReaderConfig, listBooks } from './storage'
 import { splitChapters } from '../shared/chapterSplit'
 import { readBatchCacheEntry, readBatchCacheIndices } from './batchCache'
@@ -56,7 +58,7 @@ export interface SearchSection {
 /** 本地书章节表：优先 menu-cache；没有就按 reader config 的 chapterRegex 现切。 */
 function localChapters(book: Book, text: string): ChapterItem[] {
   try {
-    const cached = parseMenuCache(window.utools?.dbStorage?.getItem(menuCacheKey(book.id)))
+    const cached = parseMenuCache(readCacheText(menuRef(book.id)))
     if (cached && cached.length) return cached
   } catch {
     /* ignore */

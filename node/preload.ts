@@ -10,11 +10,16 @@
 //   书源的 source_url）。
 import { ipcRenderer } from 'electron'
 import { createHash } from 'node:crypto'
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { basename, join, resolve } from 'node:path'
+import { basename, extname, join, resolve } from 'node:path'
 import { Worker } from 'node:worker_threads'
 import { isSourceScriptAllowed } from '../src/shared/sourceScripts'
+import { legacyKeyFor, type CacheNamespace } from '../src/shared/cache-keys'
+import { buildMainPushItems, parseQuickAction } from '../src/shared/main-push'
+import { createLocalCache, localCacheFromRoot } from './local-cache'
+import { createMoyuToolHandlers, readShelfBooks } from './ai-tools'
+import { buildShareCardSvg, SHARE_CARD_HEIGHT, SHARE_CARD_WIDTH } from './share-card'
 import {
   searchOnline as searchOnlineImpl,
   parseLocalBook as parseLocalBookImpl,
@@ -137,6 +142,10 @@ function getUtools(): UtoolsLike | undefined {
   return u as UtoolsLike | undefined
 }
 
+function getUtoolsAny(): any {
+  return getUtools() as any
+}
+
 /** 归一化路径用于白名单比对（Windows 大小写不敏感） */
 function normPath(p: unknown): string {
   const raw = String(p ?? '').trim()
@@ -155,6 +164,10 @@ const allowedReadPaths = new Set<string>()
 let allowedExportDir = ''
 /** 允许读取 Legado .js 书源的目录：只来自 preload 自己的目录选择对话框 */
 let allowedLegadoDir = ''
+/** 最近一次由本插件写出的导出文件（只用于固定用途的定位/复制/拖拽/回收站；不接受渲染层传路径） */
+let lastExport: { path: string; kind: string } | null = null
+/** 最近一次生成的书卡（内存 PNG，不落盘；保存/复制都只操作它） */
+let lastShareCard: { buffer: Buffer; width: number; height: number } | null = null
 
 function showOpenDialogSafe(opts: unknown): string[] {
   const u = getUtools()
@@ -203,18 +216,6 @@ function onPluginEnterCaptured(action: unknown): void {
   } catch {
     // 转发失败不能影响文件白名单登记
   }
-}
-
-function installPluginEnterCapture(attempt = 0): void {
-  try {
-    const u = getUtools()
-    if (u && typeof u.onPluginEnter === 'function') {
-      u.onPluginEnter(onPluginEnterCaptured)
-      return
-    }
-  } catch {}
-  // uTools 可能稍晚注入 window.utools：最多重试 20 次（约 1s）
-  if (attempt < 20) setTimeout(() => installPluginEnterCapture(attempt + 1), 50)
 }
 
 // ---------------------------------------------------------------------------
@@ -311,6 +312,8 @@ export interface PickLocalBooksResult {
   canceled: boolean
   error?: string
   files: PickedLocalBook[]
+  /** 仅「导入当前文件夹」返回本次读取的目录 */
+  folder?: string
 }
 
 /** 让 preload 自己弹文件选择框，记住本次允许的路径并解析（选择 + 读取合并） */
@@ -395,6 +398,8 @@ async function saveTextFile(
       ? [{ name: 'JSON 备份文件', extensions: ['json'] }]
       : [{ name: '文本文件', extensions: ['txt'] }]
   const defaultName = sanitizeDefaultName(opts && opts.defaultName, kind)
+  // 新一次保存开始：清掉旧导出指针，取消/失败后不会指向旧文件
+  lastExport = null
   let picked = ''
   try {
     picked = showSaveDialogSafe({
@@ -408,6 +413,7 @@ async function saveTextFile(
   if (!picked) return { ok: false, canceled: true, path: '', error: '' }
   try {
     writeFileSync(picked, body, 'utf8')
+    lastExport = { path: picked, kind }
     return { ok: true, canceled: false, path: picked, error: '' }
   } catch (e) {
     return { ok: false, canceled: false, path: picked, error: '写入文件失败：' + preloadErrorMessage(e) }
@@ -416,6 +422,7 @@ async function saveTextFile(
 
 /** 让 preload 自己弹目录选择框（批量导出 TXT 用），记住本次允许的导出目录 */
 async function pickExportDirectory(): Promise<string | null> {
+  lastExport = null
   try {
     const picked = showOpenDialogSafe({
       title: '选择导出目录',
@@ -452,6 +459,7 @@ async function saveTextFileInExportDir(fileName: unknown, text: unknown): Promis
   }
   try {
     writeFileSync(target, String(text ?? ''), 'utf8')
+    lastExport = { path: target, kind: 'batch' }
     return { ok: true, path: target, error: '' }
   } catch (e) {
     return { ok: false, path: '', error: '写入文件失败：' + preloadErrorMessage(e) }
@@ -570,6 +578,348 @@ async function loadLegadoSources(): Promise<LoadLegadoSourcesResult> {
 }
 
 // ---------------------------------------------------------------------------
+// 本地缓存目录（固定用途；根目录永远来自 getPluginLocalDataPath）
+// ---------------------------------------------------------------------------
+const localCache = localCacheFromRoot(() => {
+  try {
+    const u = getUtoolsAny()
+    return typeof u?.getPluginLocalDataPath === 'function' ? String(u.getPluginLocalDataPath() || '') : ''
+  } catch {
+    return ''
+  }
+})
+
+function localCacheEnabled(): boolean {
+  return typeof getUtoolsAny()?.getPluginLocalDataPath === 'function'
+}
+
+// ---------------------------------------------------------------------------
+// 系统导入辅助：当前文件夹批量导入 / 文件类型图标
+// ---------------------------------------------------------------------------
+const CURRENT_FOLDER_MAX_FILES = 50
+const CURRENT_FOLDER_EXTS = new Set(['.txt', '.epub', '.mobi'])
+
+/** 只读 uTools readCurrentFolderPath() 返回目录的直接子书文件；不递归、跳过隐藏/临时文件、最多 50 个。 */
+async function pickCurrentFolderBooks(): Promise<PickLocalBooksResult> {
+  const u = getUtoolsAny()
+  if (!u || typeof u.readCurrentFolderPath !== 'function') {
+    return { ok: false, canceled: false, error: '当前 uTools 不支持读取当前文件夹，请用「选择本地文件」', files: [] }
+  }
+  let dir = ''
+  try {
+    dir = String((await u.readCurrentFolderPath()) || '').trim()
+  } catch (e) {
+    return { ok: false, canceled: false, error: '读取当前文件夹失败：请先切到文件资源管理器窗口再试', files: [] }
+  }
+  if (!dir) {
+    return { ok: false, canceled: false, error: '未读取到当前文件夹：请先切到文件资源管理器窗口再试', files: [] }
+  }
+  let names: string[] = []
+  try {
+    for (const ent of readdirSync(dir, { withFileTypes: true })) {
+      if (!ent.isFile()) continue
+      const name = String(ent.name || '')
+      if (!name || name.startsWith('.') || name.startsWith('_tmp_')) continue
+      if (!CURRENT_FOLDER_EXTS.has(extname(name).toLowerCase())) continue
+      names.push(name)
+    }
+  } catch (e) {
+    return { ok: false, canceled: false, error: '读取文件夹失败：' + preloadErrorMessage(e), files: [], folder: dir }
+  }
+  names.sort((a, b) => a.localeCompare(b))
+  names = names.slice(0, CURRENT_FOLDER_MAX_FILES)
+  if (!names.length) {
+    return { ok: false, canceled: false, error: '当前文件夹里没有可导入的 TXT / EPUB / MOBI 文件', files: [], folder: dir }
+  }
+  const files: PickedLocalBook[] = []
+  for (const name of names) {
+    const p = join(dir, name)
+    allowedReadPaths.add(normPath(p))
+    const parsed = await parseAllowedFile(p)
+    files.push({ path: p, md5: (parsed as any).md5 ?? null, result: parsed })
+  }
+  return { ok: true, canceled: false, files, folder: dir }
+}
+
+/** 只接受固定扩展名/固定类型，不接受任意路径（避免探测任意文件是否存在）。 */
+function getBookFileIcons(): { txt: string; epub: string; mobi: string; folder: string } {
+  const out = { txt: '', epub: '', mobi: '', folder: '' }
+  const u = getUtoolsAny()
+  const fn = u?.getFileIcon
+  if (typeof fn !== 'function') return out
+  const args: Record<keyof typeof out, string> = { txt: '.txt', epub: '.epub', mobi: '.mobi', folder: 'folder' }
+  for (const key of Object.keys(out) as Array<keyof typeof out>) {
+    try {
+      out[key] = String(fn.call(u, args[key]) || '')
+    } catch {
+      out[key] = ''
+    }
+  }
+  return out
+}
+
+// ---------------------------------------------------------------------------
+// 最近导出文件动作（零路径参数：只操作 lastExport）
+// ---------------------------------------------------------------------------
+function lastExportIsFile(): boolean {
+  if (!lastExport) return false
+  try {
+    return existsSync(lastExport.path) && statSync(lastExport.path).isFile()
+  } catch {
+    return false
+  }
+}
+
+function getLastExportInfo(): { exists: boolean; name: string; path: string; kind: string } | null {
+  if (!lastExport) return null
+  return { exists: lastExportIsFile(), name: basename(lastExport.path), path: lastExport.path, kind: lastExport.kind }
+}
+
+function revealLastExport(): { ok: boolean; error?: string } {
+  if (!lastExportIsFile()) return { ok: false, error: '没有可定位的导出文件（文件可能已被移动或删除）' }
+  const u = getUtoolsAny()
+  if (typeof u?.shellShowItemInFolder !== 'function') return { ok: false, error: '当前 uTools 不支持在文件夹中显示' }
+  try {
+    u.shellShowItemInFolder(lastExport!.path)
+    return { ok: true }
+  } catch (e) {
+    return { ok: false, error: '定位文件失败：' + preloadErrorMessage(e) }
+  }
+}
+
+function copyLastExport(): { ok: boolean; error?: string } {
+  if (!lastExportIsFile()) return { ok: false, error: '没有可复制的导出文件（文件可能已被移动或删除）' }
+  const u = getUtoolsAny()
+  if (typeof u?.copyFile !== 'function') return { ok: false, error: '当前 uTools 不支持复制文件到剪贴板' }
+  try {
+    const ok = u.copyFile(lastExport!.path)
+    return ok === false ? { ok: false, error: '复制文件失败' } : { ok: true }
+  } catch (e) {
+    return { ok: false, error: '复制文件失败：' + preloadErrorMessage(e) }
+  }
+}
+
+function startDragLastExport(): { ok: boolean; error?: string } {
+  if (!lastExportIsFile()) return { ok: false, error: '没有可拖拽的导出文件' }
+  const u = getUtoolsAny()
+  if (typeof u?.startDrag !== 'function') return { ok: false, error: '当前 uTools 不支持拖拽文件' }
+  try {
+    u.startDrag(lastExport!.path)
+    return { ok: true }
+  } catch (e) {
+    return { ok: false, error: '拖拽文件失败：' + preloadErrorMessage(e) }
+  }
+}
+
+async function trashLastExport(): Promise<{ ok: boolean; error?: string }> {
+  if (!lastExportIsFile()) return { ok: false, error: '没有可清理的导出文件（文件可能已被移动或删除）' }
+  const u = getUtoolsAny()
+  if (typeof u?.shellTrashItem !== 'function') return { ok: false, error: '当前 uTools 不支持移入回收站' }
+  const target = lastExport!
+  try {
+    await u.shellTrashItem(target.path)
+    if (lastExport === target) lastExport = null
+    return { ok: true }
+  } catch (e) {
+    return { ok: false, error: '移入回收站失败：' + preloadErrorMessage(e) }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 书卡：自绘 SVG → utools.sharp PNG（纯本地；保存/复制只操作内存中的最近一张）
+// ---------------------------------------------------------------------------
+async function renderShareCard(input: unknown): Promise<{ ok: boolean; dataUrl?: string; width?: number; height?: number; error?: string }> {
+  try {
+    const svg = buildShareCardSvg(input)
+    const u = getUtoolsAny()
+    if (!u || typeof u.sharp !== 'function') {
+      return { ok: false, error: '当前 uTools 不支持书卡生成（需要内置 Sharp）' }
+    }
+    const out = await u.sharp(Buffer.from(svg, 'utf8')).png().toBuffer()
+    const buf = Buffer.isBuffer(out) ? out : Buffer.from(out as Uint8Array)
+    if (!buf.length || buf.length > 20 * 1024 * 1024) return { ok: false, error: '书卡生成结果异常' }
+    lastShareCard = { buffer: buf, width: SHARE_CARD_WIDTH, height: SHARE_CARD_HEIGHT }
+    return {
+      ok: true,
+      dataUrl: 'data:image/png;base64,' + buf.toString('base64'),
+      width: SHARE_CARD_WIDTH,
+      height: SHARE_CARD_HEIGHT,
+    }
+  } catch (e) {
+    return { ok: false, error: '生成书卡失败：' + preloadErrorMessage(e) }
+  }
+}
+
+function copyLastShareCard(): { ok: boolean; error?: string } {
+  if (!lastShareCard) return { ok: false, error: '请先生成书卡' }
+  const u = getUtoolsAny()
+  if (typeof u?.copyImage !== 'function') return { ok: false, error: '当前 uTools 不支持复制图片' }
+  try {
+    const ok = u.copyImage(lastShareCard.buffer)
+    return ok === false ? { ok: false, error: '复制图片失败' } : { ok: true }
+  } catch (e) {
+    return { ok: false, error: '复制图片失败：' + preloadErrorMessage(e) }
+  }
+}
+
+async function saveLastShareCard(): Promise<{ ok: boolean; canceled: boolean; path: string; error: string }> {
+  if (!lastShareCard) return { ok: false, canceled: false, path: '', error: '请先生成书卡' }
+  lastExport = null
+  let picked = ''
+  try {
+    picked = showSaveDialogSafe({
+      title: '保存书卡',
+      defaultPath: '墨玉书卡.png',
+      filters: [{ name: 'PNG 图片', extensions: ['png'] }],
+    })
+  } catch (e) {
+    return { ok: false, canceled: false, path: '', error: preloadErrorMessage(e) }
+  }
+  if (!picked) return { ok: false, canceled: true, path: '', error: '' }
+  try {
+    writeFileSync(picked, lastShareCard.buffer)
+    lastExport = { path: picked, kind: 'card' }
+    return { ok: true, canceled: false, path: picked, error: '' }
+  } catch (e) {
+    return { ok: false, canceled: false, path: picked, error: '写入书卡失败：' + preloadErrorMessage(e) }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// uTools 集成：定时任务 / 搜索框推送 / AI 工具注册（分别探测、互不阻断）
+// ---------------------------------------------------------------------------
+const integrationFlags = { enter: false, schedule: false, mainPush: false, tools: false }
+
+function pendingScheduleQueue(): any[] {
+  const w = (globalThis as any).window || (globalThis as any)
+  if (!Array.isArray(w.__moyuPendingSchedules)) w.__moyuPendingSchedules = []
+  return w.__moyuPendingSchedules
+}
+
+function onScheduleTriggerCaptured(action: unknown): void {
+  try {
+    const code = String((action as any)?.code ?? '')
+    if (!code) return
+    const w = (globalThis as any).window || (globalThis as any)
+    const q = pendingScheduleQueue().filter((x: any) => x && x.code !== code)
+    q.push({ code, at: Date.now() })
+    w.__moyuPendingSchedules = q.slice(-20)
+    if (typeof w.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+      w.dispatchEvent(new CustomEvent('moyu:schedule-trigger', { detail: { code } }))
+    }
+  } catch {
+    /* 捕获失败不能影响主流程 */
+  }
+}
+
+function onMainPushQuery(action: unknown): Array<{ icon?: string; text: string; title?: string }> {
+  try {
+    if (String((action as any)?.code ?? '') !== 'moyu-quick') return []
+    const u = getUtoolsAny()
+    return buildMainPushItems(readShelfBooks(u))
+  } catch {
+    return []
+  }
+}
+
+function onMainPushSelect(action: unknown): boolean | undefined {
+  try {
+    const a = action as any
+    const text = typeof a?.option?.text === 'string' ? a.option.text : ''
+    const parsed = parseQuickAction(text)
+    if (!parsed) return undefined
+    const w = (globalThis as any).window || (globalThis as any)
+    w.__moyuQuickAction = { ...parsed, at: Date.now() }
+    return true as any
+  } catch {
+    return undefined
+  }
+}
+
+function legacyCacheGet(ns: CacheNamespace, key: string): string | null {
+  try {
+    const legacy = legacyKeyFor(ns, key)
+    if (!legacy) return null
+    const raw = getUtoolsAny()?.dbStorage?.getItem?.(legacy)
+    if (raw === null || raw === undefined) return null
+    return typeof raw === 'string' ? raw : JSON.stringify(raw)
+  } catch {
+    return null
+  }
+}
+
+function toolCacheGet(ns: CacheNamespace, key: string): string | null {
+  const local = localCache.get(ns, key)
+  return typeof local === 'string' ? local : legacyCacheGet(ns, key)
+}
+
+function registerMoyuTools(): void {
+  const u = getUtoolsAny()
+  if (!u || typeof u.registerTool !== 'function') return
+  const runtime = createMoyuToolHandlers({ utools: u, cacheGet: toolCacheGet })
+  for (const [name, handler] of Object.entries(runtime.handlers)) {
+    try {
+      u.registerTool(name, handler)
+    } catch (e) {
+      console.error('[moyu] registerTool 失败:', name, e)
+    }
+  }
+}
+
+/** 统一集成入口：utools 可能稍晚注入，最多重试约 1s；各项独立探测/注册。 */
+function installUtoolsIntegrations(attempt = 0): void {
+  let pending = false
+  try {
+    const u = getUtoolsAny()
+    if (!u) {
+      if (attempt < 20) setTimeout(() => installUtoolsIntegrations(attempt + 1), 50)
+      return
+    }
+    if (!integrationFlags.enter) {
+      if (typeof u.onPluginEnter === 'function') {
+        u.onPluginEnter(onPluginEnterCaptured)
+        integrationFlags.enter = true
+      } else pending = true
+    }
+    if (!integrationFlags.schedule) {
+      if (typeof u.onScheduleTrigger === 'function') {
+        u.onScheduleTrigger(onScheduleTriggerCaptured)
+        integrationFlags.schedule = true
+      } else pending = true
+    }
+    if (!integrationFlags.mainPush) {
+      if (typeof u.onMainPush === 'function') {
+        try {
+          u.onMainPush(onMainPushQuery, onMainPushSelect)
+          integrationFlags.mainPush = true
+        } catch {
+          /* onMainPush 参数/实现异常不影响其它能力 */
+        }
+      } else pending = true
+    }
+    if (!integrationFlags.tools) {
+      if (typeof u.registerTool === 'function') {
+        registerMoyuTools()
+        integrationFlags.tools = true
+      } else pending = true
+    }
+  } catch {
+    pending = true
+  }
+  if (pending && attempt < 20) setTimeout(() => installUtoolsIntegrations(attempt + 1), 50)
+}
+
+/** 测试用：重置注册标记/模块级导出状态（不重置 window.api）。 */
+export function resetPreloadIntegrationStateForTests(): void {
+  integrationFlags.enter = false
+  integrationFlags.schedule = false
+  integrationFlags.mainPush = false
+  integrationFlags.tools = false
+  lastExport = null
+  lastShareCard = null
+}
+
+// ---------------------------------------------------------------------------
 // window.api
 // ---------------------------------------------------------------------------
 let api: any
@@ -628,6 +978,29 @@ try {
     importSourceFromUrl,
     /** Legado JS 书源：preload 自弹目录选择框，只读用户选中的目录里的 .js 文件 */
     loadLegadoSources,
+    // ---- 本地缓存（旧版 uTools 没有本地目录 API 时不挂载，渲染层自动回退 dbStorage）----
+    ...(localCacheEnabled()
+      ? {
+          cacheGet: (namespace: CacheNamespace, key: string) => localCache.get(namespace, key),
+          cacheSet: (namespace: CacheNamespace, key: string, rawJson: string) => localCache.set(namespace, key, rawJson),
+          cacheRemove: (namespace: CacheNamespace, key: string) => localCache.remove(namespace, key),
+          cacheStats: () => localCache.stats(),
+          cacheClear: (namespace?: CacheNamespace) =>
+            namespace === undefined ? localCache.clear() : localCache.clear(namespace),
+        }
+      : {}),
+    // ---- 系统导入 / 最近导出动作（零路径参数）----
+    pickCurrentFolderBooks,
+    getBookFileIcons,
+    getLastExportInfo,
+    revealLastExport,
+    copyLastExport,
+    startDragLastExport,
+    trashLastExport,
+    // ---- 书卡 ----
+    renderShareCard,
+    copyLastShareCard,
+    saveLastShareCard,
     /** Legado（阅读）同步服务客户端（node/legado.ts） */
     legadoGetBookshelf: (cfg: any) => legadoGetBookshelfImpl(cfg),
     /** getBookshelf 带错误详情：{ok:true,books} | {ok:false,error}（UI 原样显示 errorMsg，如「请先登录」） */
@@ -642,8 +1015,8 @@ try {
     onReaderMessage: (cb: (m: any) => void) => ipcRenderer.on('pong', (_e, m) => cb(m)),
   }
   ;(window as any).api = api
-  // 文件入口（type:files）的路径授权：只能由 preload 自己注册 onPluginEnter 捕获
-  installPluginEnterCapture()
+  // 文件入口授权 / 定时任务 / 搜索框推送 / AI 工具注册统一入口（各项独立探测）
+  installUtoolsIntegrations()
 } catch (e) {
   // api 构建/赋值失败：写日志 + 让主窗口横幅显示原因（window.api 仍是 undefined）
   recordPreloadError('preload api init', e)

@@ -124,7 +124,8 @@ describe('浮玉 1.4.0: topbar 搜索 / 导入 / 主题 / 诊断锚点', () => {
     expect(app).toMatch(/dataset\.theme\s*=/)
     expect(app).toMatch(/\btheme\s*=\s*ref\b/)
     expect(app).toContain('aria-pressed')
-    expect(app).toMatch(/aria-label="[^"]*(?:深浅|主题|外观)[^"]*"/)
+    expect(app).toMatch(/(?::aria-label="themeLabel"|aria-label="[^"]*(?:深浅|主题|外观)[^"]*")/)
+    expect(app).toContain('themeLabel')
   })
 
   it('备份恢复后重放主题（S8）', () => {

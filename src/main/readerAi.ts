@@ -9,6 +9,8 @@
 // 真正把阅读器的 aiRequest 接到 utools.ai 的地方在 readerController（handleAiRequest）。
 
 import type { ReaderAiAction } from '../shared/protocol'
+import { aiCacheRef } from '../shared/cache-keys'
+import { readCacheText, removeCacheText, writeCacheText } from './localCache'
 export type { ReaderAiAction } from '../shared/protocol'
 
 export interface AiChatMessage {
@@ -314,7 +316,7 @@ export function normalizeAiCache(raw: unknown): AiCacheRecord {
 
 export function readAiCache(): AiCacheRecord {
   try {
-    const raw = aiStorage()?.getItem(AI_CACHE_KEY)
+    const raw = readCacheText(aiCacheRef())
     if (raw == null) return {}
     return normalizeAiCache(raw)
   } catch {
@@ -324,8 +326,8 @@ export function readAiCache(): AiCacheRecord {
 
 export function writeAiCache(cache: AiCacheRecord): void {
   try {
-    // JSON 往返拍平：Vue reactive Proxy 直接给 dbStorage 会 structured clone 报错
-    aiStorage()?.setItem(AI_CACHE_KEY, JSON.parse(JSON.stringify(cache)))
+    // JSON 字符串写入（本地缓存目录或旧 dbStorage）；失败不影响展示
+    writeCacheText(aiCacheRef(), JSON.stringify(cache))
   } catch {
     /* 缓存写失败不影响展示 */
   }
@@ -350,7 +352,7 @@ export function setAiCachedText(key: string, text: string): void {
 
 export function clearAiCache(): void {
   try {
-    aiStorage()?.removeItem(AI_CACHE_KEY)
+    removeCacheText(aiCacheRef())
   } catch {
     /* ignore */
   }
@@ -363,9 +365,21 @@ export interface AiSettings {
   enabled: boolean
   /** 是否把书名带进 prompt（默认关：隐私优先）。 */
   sendBookTitle: boolean
+  /** 模型 id；空字符串 = 跟随 uTools 默认模型。 */
+  model: string
+  /** 思考模式：默认关（reasoning_effort:'none'，响应快）；开启时不传 reasoning_effort。 */
+  thinking: boolean
+  /** 是否允许 AI 通过只读工具查询书架/进度/章节片段；默认关，避免把用户数据传给模型。 */
+  allowTools: boolean
 }
 
-export const DEFAULT_AI_SETTINGS: AiSettings = { enabled: true, sendBookTitle: false }
+export const DEFAULT_AI_SETTINGS: AiSettings = {
+  enabled: true,
+  sendBookTitle: false,
+  model: '',
+  thinking: false,
+  allowTools: false,
+}
 
 export function normalizeAiSettings(raw: unknown): AiSettings {
   let v: unknown = raw
@@ -381,6 +395,9 @@ export function normalizeAiSettings(raw: unknown): AiSettings {
   return {
     enabled: typeof r.enabled === 'boolean' ? r.enabled : DEFAULT_AI_SETTINGS.enabled,
     sendBookTitle: typeof r.sendBookTitle === 'boolean' ? r.sendBookTitle : DEFAULT_AI_SETTINGS.sendBookTitle,
+    model: typeof r.model === 'string' ? r.model.trim().slice(0, 120) : DEFAULT_AI_SETTINGS.model,
+    thinking: typeof r.thinking === 'boolean' ? r.thinking : DEFAULT_AI_SETTINGS.thinking,
+    allowTools: typeof r.allowTools === 'boolean' ? r.allowTools : DEFAULT_AI_SETTINGS.allowTools,
   }
 }
 
@@ -406,10 +423,42 @@ export function saveAiSettings(settings: AiSettings): void {
 
 export interface ReaderAiCallOptions {
   messages: AiChatMessage[]
-  reasoning_effort: 'none'
+  model?: string
+  reasoning_effort?: 'none'
+  tools?: Array<{
+    type: 'function'
+    function: { name: string; description: string; parameters: Record<string, unknown> }
+  }>
 }
 export type ReaderAiStreamCallback = (chunk: unknown) => void
 export type ReaderAiCallable = (options: ReaderAiCallOptions, streamCallback?: ReaderAiStreamCallback) => unknown
+
+/**
+ * 统一的 utools.ai 选项：默认模型 + 非思考模式（none）；thinking=true 时不传 reasoning_effort（用模型默认）；
+ * allowTools=true 且调用方提供 tools 时才传 tools（默认不向 AI 暴露任何书架数据）。
+ */
+export function buildAiCallOptions(
+  settings: AiSettings,
+  messages: AiChatMessage[],
+  extra: { tools?: ReaderAiCallOptions['tools'] } = {},
+): ReaderAiCallOptions {
+  const out: ReaderAiCallOptions = { messages }
+  const model = typeof settings?.model === 'string' ? settings.model.trim().slice(0, 120) : ''
+  if (model) out.model = model
+  if (!settings?.thinking) out.reasoning_effort = 'none'
+  if (settings?.allowTools && Array.isArray(extra.tools) && extra.tools.length) out.tools = extra.tools
+  return out
+}
+
+/** 是否具备 AI 工具注册能力（设置面板/调用方用于降级）。 */
+export function aiToolsSupported(): boolean {
+  try {
+    const u = (globalThis as any).window?.utools
+    return !!(u && typeof u.registerTool === 'function')
+  } catch {
+    return false
+  }
+}
 
 /** 取 window.utools.ai（官方 API：utools.ai({messages, reasoning_effort:'none'}, cb?)）。 */
 export function getUtoolsAi(): ReaderAiCallable | null {

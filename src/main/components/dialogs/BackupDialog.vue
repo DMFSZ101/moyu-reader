@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import Icon from '../Icon.vue'
+import ExportResultActions from '../ExportResultActions.vue'
 import {
   exportBackup,
   clearAllLocalData,
@@ -21,6 +22,8 @@ const error = ref('')
 const lastExport = ref<ExportBackupResult | null>(null)
 const lastImport = ref<ImportBackupResult | null>(null)
 const importErrors = ref<string[]>([])
+const exportOk = ref(false)
+const exportVersion = ref(0)
 /** 选完文件后待确认的导入（校验通过才设置；确认前不写库） */
 const pendingImport = ref<{ name: string; text: string; docCount: number; attachmentCount: number } | null>(null)
 /** 清空本地数据的二次确认 */
@@ -52,9 +55,13 @@ async function doExport(): Promise<void> {
     lastExport.value = res
     if (res.ok) {
       notice.value = `已导出 ${res.docCount} 条数据（${res.attachmentCount} 个附件） → ${res.path}`
+      exportOk.value = true
+      exportVersion.value++
     } else if (res.canceled) {
+      exportOk.value = false
       notice.value = '已取消导出'
     } else {
+      exportOk.value = false
       error.value = res.error || '导出失败'
     }
   } catch (e: any) {
@@ -205,7 +212,8 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
         </div>
 
         <p class="hint">
-          备份内容：书架、阅读进度、阅读设置、书源与缓存、阅读统计、Legado 同步配置，以及本地书正文 / 封面（随备份文件一并保存）。
+          备份内容：书架、阅读进度、阅读设置、书源、阅读统计、Legado 同步配置（访问令牌只保存本机密文），以及本地书正文 / 封面（随备份文件一并保存）。
+          可重建缓存（批量缓存、目录缓存、在线章节临时缓存、AI/推荐结果）仅保存在本机，不进入备份。
         </p>
 
         <div v-if="notice" class="note ok" role="status">
@@ -214,6 +222,11 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
         <div v-if="error" class="note err" role="alert">
           <Icon name="i-flag" :size="16" aria-hidden="true" />{{ error }}
         </div>
+        <ExportResultActions
+          v-if="exportOk"
+          :version="exportVersion"
+          @trashed="exportOk = false; notice = '已把刚导出的备份文件移入回收站'"
+        />
         <ul v-if="importErrors.length" class="err-list" role="alert">
           <li v-for="(msg, i) in importErrors" :key="i">{{ msg }}</li>
         </ul>

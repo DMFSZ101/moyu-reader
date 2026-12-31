@@ -21,7 +21,9 @@ function save(): void {
   form.value = next
   applyMask(next)
   emit('saved', next)
-  notice.value = next.enabled ? '已开启摸鱼模式：窗口标题已伪装' : '已关闭摸鱼模式：窗口标题恢复「墨玉」'
+  notice.value = next.enabled
+    ? '已开启摸鱼模式：窗口标题已伪装；阅读器窗口会在支持的平台启用内容保护'
+    : '已关闭摸鱼模式：窗口标题恢复「墨玉」，阅读器内容保护已关闭'
 }
 
 function reset(): void {
@@ -63,7 +65,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
         <span class="head-icon" aria-hidden="true"><Icon name="i-eyeoff" :size="18" /></span>
         <div class="head-text">
           <h2>摸鱼增强</h2>
-          <p>把窗口标题伪装成普通办公名、隐藏品牌图标；原有快捷指令仍然可用。</p>
+          <p>把窗口标题伪装成普通办公名、隐藏品牌图标；原有快捷指令仍然可用。开启后阅读器窗口会在 Windows / macOS 上启用内容保护（防截屏录屏）；uTools 托管的主窗口不在该 API 保护范围。</p>
         </div>
         <button class="icon-btn" type="button" aria-label="关闭摸鱼增强" @click="emit('close')">
           <Icon name="i-close" :size="18" aria-hidden="true" />

@@ -3,8 +3,10 @@
 // 本模块放纯逻辑（可单测）：缓存读写、进度夹取、翻页/换章的状态转移、打开在线书的取数。
 // 阅读器窗口的创建/消息收发仍在 readerController（它调用这里的函数）。
 import type { Book, ChapterItem, OnlineInfo } from '../shared/types'
+import { menuRef, onlineRef } from '../shared/cache-keys'
 import { clampOnlinePosition } from '../shared/onlinePosition'
 import { menuCacheKey, parseMenuCache } from './chapters'
+import { readCacheText, writeCacheText } from './localCache'
 
 export { clampOnlinePosition }
 
@@ -76,7 +78,7 @@ export function parseOnlineCache(raw: unknown): OnlineCache | null {
 
 export function readOnlineCache(bookId: string): OnlineCache | null {
   try {
-    return parseOnlineCache(window.utools.dbStorage.getItem(onlineCacheKey(bookId)))
+    return parseOnlineCache(readCacheText(onlineRef(bookId)))
   } catch (e) {
     console.error('读取在线书缓存失败:', e)
     return null
@@ -85,7 +87,7 @@ export function readOnlineCache(bookId: string): OnlineCache | null {
 
 export function writeOnlineCache(bookId: string, cache: OnlineCache): void {
   try {
-    window.utools.dbStorage.setItem(onlineCacheKey(bookId), JSON.stringify(cache))
+    writeCacheText(onlineRef(bookId), JSON.stringify(cache))
   } catch (e) {
     console.error('写入在线书缓存失败:', e)
   }
@@ -94,7 +96,7 @@ export function writeOnlineCache(bookId: string, cache: OnlineCache): void {
 /** 读 reader/<id>/menu-cache 的在线目录（复用 chapters.parseMenuCache）。 */
 export function readOnlineMenuCache(bookId: string): ChapterItem[] | null {
   try {
-    return parseMenuCache(window.utools.dbStorage.getItem(menuCacheKey(bookId)))
+    return parseMenuCache(readCacheText(menuRef(bookId)))
   } catch (e) {
     console.error('读取在线目录缓存失败:', e)
     return null
@@ -103,7 +105,7 @@ export function readOnlineMenuCache(bookId: string): ChapterItem[] | null {
 
 export function writeOnlineMenuCache(bookId: string, menus: ChapterItem[]): void {
   try {
-    window.utools.dbStorage.setItem(menuCacheKey(bookId), JSON.stringify(menus))
+    writeCacheText(menuRef(bookId), JSON.stringify(menus))
   } catch (e) {
     console.error('写入在线目录缓存失败:', e)
   }

@@ -7,6 +7,9 @@
 // - 不自动调用 AI：只有用户点开「每日推荐」弹窗才会走到 generateDailyRecommend。
 import type { Book } from '../shared/types'
 import type { BookSource, SearchResultItem } from '../shared/source-types'
+import { dailyCacheRef } from '../shared/cache-keys'
+import { readCacheText, removeCacheText, writeCacheText } from './localCache'
+import { buildAiCallOptions, readAiSettings } from './readerAi'
 import { dateKey } from './stats'
 
 export const DAILY_RECOMMEND_KEY = 'ui/daily-recommend'
@@ -82,7 +85,8 @@ export interface AiChatMessage {
 
 export interface DailyRecommendAiOptions {
   messages: AiChatMessage[]
-  reasoning_effort: 'none'
+  model?: string
+  reasoning_effort?: 'none'
 }
 
 export type DailyRecommendAi = (options: DailyRecommendAiOptions) => unknown
@@ -649,7 +653,7 @@ export function normalizeDailyRecommendCache(raw: unknown): DailyRecommendCache 
 
 export function readDailyRecommendCache(): DailyRecommendCache | null {
   try {
-    const raw = dailyStorage()?.getItem(DAILY_RECOMMEND_KEY)
+    const raw = readCacheText(dailyCacheRef())
     if (raw == null) return null
     return normalizeDailyRecommendCache(raw)
   } catch {
@@ -659,8 +663,7 @@ export function readDailyRecommendCache(): DailyRecommendCache | null {
 
 export function saveDailyRecommendCache(cache: DailyRecommendCache): void {
   try {
-    // JSON 往返拍平（Vue reactive Proxy 直接传给 dbStorage 会 structured clone 报错）
-    dailyStorage()?.setItem(DAILY_RECOMMEND_KEY, JSON.parse(JSON.stringify(cache)))
+    writeCacheText(dailyCacheRef(), JSON.stringify(cache))
   } catch {
     /* 缓存写失败不应影响推荐展示 */
   }
@@ -668,7 +671,7 @@ export function saveDailyRecommendCache(cache: DailyRecommendCache): void {
 
 export function clearDailyRecommendCache(): void {
   try {
-    dailyStorage()?.removeItem(DAILY_RECOMMEND_KEY)
+    removeCacheText(dailyCacheRef())
   } catch {
     /* ignore */
   }
@@ -768,7 +771,9 @@ export async function generateDailyRecommend(opts: GenerateDailyRecommendOptions
   if (typeof ai === 'function') {
     report('AI 正在从候选里挑选并写推荐理由…')
     try {
-      const res: any = await ai({ messages: buildAiMessages(books, opts.stats, topCandidates), reasoning_effort: 'none' })
+      const res: any = await ai(
+        buildAiCallOptions(readAiSettings(), buildAiMessages(books, opts.stats, topCandidates)),
+      )
       const text = typeof res === 'string' ? res : res && typeof res.content === 'string' ? res.content : ''
       picks = parseAiRanking(text, topCandidates)
     } catch {
@@ -795,4 +800,3 @@ export async function generateDailyRecommend(opts: GenerateDailyRecommendOptions
   if (items.length) saveDailyRecommendCache(cache)
   return cache
 }
-

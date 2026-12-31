@@ -6,7 +6,17 @@
 
 ![墨玉阅读 1.4.0 主界面（浅色）](docs/fuyu-1.4.0-shots/01-shelf-light.png)
 
-> **1.4.0「浮玉」UI 改版**：主界面采用 Liquid Glass 风格——左侧玻璃导航栏（书架 / 统计 / 书源 / 深浅外观 / 设置）+ 顶部玻璃工具栏（搜索、导入）+ 书架 hero「继续阅读」与「有更新」横向卡片行；支持深浅外观切换。
+> **1.4.0「浮玉」UI 改版**：主界面采用 Liquid Glass 风格——左侧玻璃导航栏（书架 / 统计 / 书源 / 深浅外观 / 设置）+ 顶部玻璃工具栏（搜索、导入）+ 书架 hero「继续阅读」与「有更新」横向卡片行。
+>
+> **1.5.0「浮玉 2.0 智能版」**：
+> - **跟随系统深浅色**：默认跟随 uTools / 系统外观（`prefers-color-scheme`），rail 可按「系统 → 浅色 → 深色」循环手动覆盖；
+> - **后台每日更新检查**（需在阅读设置里授权，基于 uTools 定时任务）：到点检查关注中的在线书，有更新才发一条系统通知，点击进「有更新」书架；无变化不写同步库；
+> - **AI 升级**：设置里可选模型（`utools.allAiModels`，展示 AI 能量消耗 / 视觉能力）、思考模式开关、允许 AI 调用只读工具；保留流式输出与取消；工具调用默认关闭；
+> - **MCP 只读工具**：声明并注册 `moyu_get_bookshelf` / `moyu_get_reading_progress` / `moyu_search_books` / `moyu_get_chapter_text`，可在 uTools MCP 服务开启后供 Claude Code / Codex / WorkBuddy 等本机 Agent 只读调用；
+> - **搜索框直达**：uTools 搜索框输入「继续阅读 / 墨玉速读」会直接给出「继续阅读《最近在读》」「有更新 N 本」结果，选择即可继续或看更新；
+> - **系统辅助**：导入菜单支持「选择本地文件 / 导入当前文件夹」；书源页可「读取当前浏览器页」填地址；跨书搜索支持「摘录到前台」；导出后可定位文件夹 / 复制文件 / 拖拽 / 移入回收站；
+> - **Sharp 书卡**：把当前书生成 1080×1440 竖版书卡（书名 / 作者 / 进度 / 金句 / 配色），可保存或复制图片（用 uTools 内置 Sharp，无外部服务）；
+> - **隐私与存储**：缓存 / 索引 / AI 缓存改存插件本地数据目录（仅本机、不参与同步与备份）；Legado 同步令牌使用 uTools 本地加密存储（设备绑定，换机需重输）；摸鱼模式下阅读器窗口开启防截屏录屏（Windows / macOS）。
 
 ## 功能
 
@@ -48,7 +58,11 @@
 |---|---|
 | ![阅读器](docs/release-screens-1.0.0/02-阅读器.png) | ![AI 划词解释](docs/release-screens-1.0.0/05-AI划词解释.png) |
 
-1.4.0 完整截图（24 张：浅/深色、窄窗、各弹窗）见 [`docs/fuyu-1.4.0-shots/`](docs/fuyu-1.4.0-shots/)；1.4.0 设计说明与复审见 [`docs/FUYU-1.4.0-PLAN.md`](docs/FUYU-1.4.0-PLAN.md)、[`docs/FUYU-1.4.0-REVIEW.md`](docs/FUYU-1.4.0-REVIEW.md)；旧版 1.0.x 主界面截图存档在 [`docs/ui-screenshots-2026-12-21/`](docs/ui-screenshots-2026-12-21/)。
+| AI 模型与思考模式（1.5） | 书卡分享图（1.5） |
+|---|---|
+| ![AI 设置](docs/fuyu-1.5.0-shots/31-settings-ai-models.png) | ![书卡](docs/fuyu-1.5.0-shots/34-share-card.png) |
+
+1.5.0 完整截图（32 张：含浅/深色、系统深色、定时更新授权、AI 模型、书卡、导出后操作等）见 [`docs/fuyu-1.5.0-shots/`](docs/fuyu-1.5.0-shots/)；1.4.0 截图（24 张）见 [`docs/fuyu-1.4.0-shots/`](docs/fuyu-1.4.0-shots/)；设计与复审文档见 [`docs/FUYU-1.4.0-PLAN.md`](docs/FUYU-1.4.0-PLAN.md)、[`docs/FUYU-1.4.0-REVIEW.md`](docs/FUYU-1.4.0-REVIEW.md)、[`docs/PLAN-1.5.0.md`](docs/PLAN-1.5.0.md)、[`docs/PLAN-1.5.0-REVIEW.md`](docs/PLAN-1.5.0-REVIEW.md)、[`docs/1.5.0-IMPLEMENTATION-REPORT.md`](docs/1.5.0-IMPLEMENTATION-REPORT.md)；旧版 1.0.x 主界面截图存档在 [`docs/ui-screenshots-2026-12-21/`](docs/ui-screenshots-2026-12-21/)。
 
 ## 安装
 

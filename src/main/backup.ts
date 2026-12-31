@@ -9,6 +9,7 @@
 // utools.db.postAttachment。整个过程只读只写 utools 接口，不碰网络。
 
 import { LEGADO_SYNC_URLS_KEY } from './legadoSync'
+import { isLegacyRebuildableCacheKey } from '../shared/cache-keys'
 
 export const BACKUP_APP = 'moyu-reader-v2'
 export const BACKUP_VERSION = 1
@@ -271,6 +272,8 @@ export function collectBackup(now: Date = new Date()): BackupFile {
     if (!d || typeof d !== 'object') return
     const id = typeof d._id === 'string' ? d._id : ''
     if (!id || seen.has(id)) return
+    // 可重建缓存（旧版同步键）不进备份：备份只保留用户数据/配置/附件；缓存可重抓/重生成
+    if (isLegacyRebuildableCacheKey(id)) return
     seen.add(id)
     docs.push(d)
   }
@@ -366,6 +369,7 @@ export function getBackupOverview(): BackupOverview {
       for (const d of list) {
         const id = String(d?._id ?? '')
         if (!id || seen.has(id)) continue
+        if (isLegacyRebuildableCacheKey(id)) continue
         seen.add(id)
         docCount++
         if (id.startsWith('reader/book/')) bookCount++
